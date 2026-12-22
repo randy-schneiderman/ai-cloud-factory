@@ -73,8 +73,12 @@ The company does this by hand, for both starting points, before the first run.
 - The factory's state bucket.
 - The storage behind `audit_log_destination`, when audit logs are central. On aws its bucket
   policy lets CloudTrail write from the organization's accounts.
-- aws: enable, on the organization root, the policy types that `account` and `foundation` attach,
-  such as service control policies.
+- aws: enable, on the organization root, the policy types that `account` and `foundation` attach:
+  `SERVICE_CONTROL_POLICY` and `S3_POLICY`.
+- gcp: in the project the factory's identity runs from, enable these APIs:
+  `orgpolicy.googleapis.com`, `cloudbilling.googleapis.com`,
+  `cloudresourcemanager.googleapis.com`, `serviceusage.googleapis.com`, `iam.googleapis.com` and
+  `logging.googleapis.com`.
 
 ### The factory's identity
 
@@ -147,9 +151,15 @@ nothing back in the cloud.
 | `company` | string | short name, 2 to 12 letters or digits | no | `"acme"` |
 | `starting_point` | string | `new` or `existing` | no | `"new"` |
 | `org` | object `{root_id, billing_id, parent_id}` | where to build. `parent_id` is left out unless set, and is always set for `existing` | no | `{root_id = "r-ab12", billing_id = "111122223333"}` |
-| `hierarchy` | list(string) | every place to create, as paths. `a/b` sits under `a`, listed or not | no | `["platform", "workloads/prod"]` |
+| `hierarchy` | list(string) | every place to create, as paths. `a/b` sits under `a`, listed or not. [At most five levels](#depth-of-the-hierarchy) | no | `["platform", "workloads/prod"]` |
 | `policies` | list of `{name, place, document}` | the company's own policies. `document` is the text of the policy's file, not parsed | no, may be `[]` | `[{name = "deny-root", place = "workloads/prod", document = "{\"Version\": \"2012-10-17\"}"}]` |
 | `tags` | map(string) | company tags | no, may be `{}` | `{managed_by = "cloud-factory"}` |
+
+#### Depth of the hierarchy
+
+A path is at most five levels deep, such as `a/b/c/d/e`, on every cloud, so that a tree can be
+reused. aws nests at most five levels of OUs. So on aws with `starting_point: existing` the limit
+is four: `org.parent_id` already uses at least one. The company spec is rejected otherwise.
 
 #### `foundation` outputs
 
@@ -370,6 +380,8 @@ The roles the deploy identity may grant, listed in its condition, include at lea
 - `Storage Blob Data Contributor`, `Storage Blob Data Reader`
 - `Storage Queue Data Contributor`, `Storage Queue Data Reader`,
   `Storage Queue Data Message Processor`, `Storage Queue Data Message Sender`
+- `AcrPull`, `Cognitive Services OpenAI User`, `Search Index Data Contributor`,
+  `Search Index Data Reader`
 
 An item whose workload identity needs a role that is not on the list adds it to `boundary`'s list
 in the same change. Never add a role that could change anything the deploy identity
@@ -400,6 +412,12 @@ live.
 
 On azure, so: request the boundary without a network, let the network team add one to the new
 subscription, record it in the company spec, then name it in the request.
+
+The network team also provides:
+
+- on azure, a subnet delegated to `Microsoft.App/environments` for container items, and private
+  DNS zones for private endpoints
+- on gcp, for a GKE subnet, two secondary ranges, one for pods and one for services
 
 ## Access
 
@@ -448,11 +466,16 @@ Until then such a guardrail is not enforced.**
 | `identity_keys` | no long-lived identity keys | SCP denying `iam:CreateUser` and `iam:CreateAccessKey` | Azure Policy denying storage shared key access | org policy `iam.disableServiceAccountKeyCreation` |
 | `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes and databases | always on | always on |
 | `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `account` | project log sink by `account`; grant its writer on the destination |
-| `required_tags` | resources carry these tags | tag policy or SCP where supported, else `pipeline` | Azure Policy requiring tags | `pipeline` |
+| `required_tags` | resources carry these tags | tag policy or SCP where supported, else `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
 
 - `account` attaches each control to the one account, subscription or project.
 - A value of `allowed`, `optional` or `local` applies nothing.
+- aws: the guardrail SCP also denies `organizations:LeaveOrganization`, whatever the values are,
+  since leaving would drop every guardrail.
 - aws: no SCP may lock out `admin_role`. Exempt it by ARN.
+- azure: Azure Policy can require tags on every resource, but that would also block resources that
+  Azure services create for themselves. So `account` requires the tags on resource groups only, and
+  `required_tags` is `pipeline`.
 
 ### Audit logs
 

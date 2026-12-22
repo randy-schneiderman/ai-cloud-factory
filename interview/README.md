@@ -134,7 +134,8 @@ them against the cloud's current documentation, and mark any you could not try a
 | The storage for the factory's own state, as named in `factory_state`, with old and deleted state recoverable | all | [State recovery](../docs/contracts.md#state-recovery) |
 | The storage behind `org.audit_log_destination`, when audit logs are central (for the company or for any exception) | all | [Audit logs](../docs/contracts.md#audit-logs) |
 | A bucket policy on it that lets CloudTrail write from the organization's accounts | aws | [Audit logs](../docs/contracts.md#audit-logs) |
-| The policy types that the factory attaches, such as service control policies, enabled on the organization root | aws | [First-time setup](../docs/contracts.md#first-time-setup) |
+| The `SERVICE_CONTROL_POLICY` and `S3_POLICY` policy types, which the factory attaches, enabled on the organization root | aws | [First-time setup](../docs/contracts.md#first-time-setup) |
+| The `orgpolicy`, `cloudbilling`, `cloudresourcemanager`, `serviceusage`, `iam` and `logging` APIs, enabled in the project the factory's identity runs from | gcp | [First-time setup](../docs/contracts.md#first-time-setup) |
 | IAM Identity Center, with its home region equal to `factory_state.region` | aws | [Access](../docs/contracts.md#access) |
 | The subnets of each network shared with the organization or OU | aws | [Network](../docs/contracts.md#network) |
 | A Shared VPC host project for each network | gcp | [Network](../docs/contracts.md#network) |
@@ -152,5 +153,8 @@ one:
 1. Request the boundary without a network.
 2. Let the network team add a network to the new subscription, run the interview again to record
    it under `networks`, then name it in the request.
+
+For container items the network team also provides a subnet delegated to
+`Microsoft.App/environments`, and private DNS zones for private endpoints.
 
 See [Network](../docs/contracts.md#network).
