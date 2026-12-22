@@ -212,7 +212,7 @@ def test_hierarchy_is_at_most_five_deep(): ...  # "a/b/c/d/e" passes; "a/b/c/d/e
 - [ ] **Step 2: Implement.** AWS nests at most five OU levels, and `parent_id` uses at least one. The limit is the same on every cloud so a tree can be reused.
 - [ ] **Step 3: Correct `docs/contracts.md`:**
   - aws first-time setup names the policy types: `SERVICE_CONTROL_POLICY` and `S3_POLICY`.
-  - gcp first-time setup: enable `orgpolicy`, `cloudbilling`, `cloudresourcemanager`, `serviceusage`, `iam` and `logging` APIs in the project the factory's identity runs from.
+  - gcp first-time setup: enable `orgpolicy`, `cloudbilling`, `cloudresourcemanager`, `serviceusage`, `iam`, `logging`, `sts`, `iamcredentials` and `compute` APIs in the project the factory's identity runs from.
   - azure roles the deploy identity may grant: add the four that plan 2a lists.
   - azure `required_tags` is `pipeline`: Azure Policy can require tags on every resource, but would also block resources that Azure services create for themselves. `account` requires the tags on resource groups only.
   - azure networks: the network team also provides a subnet delegated to `Microsoft.App/environments` for container items, and private DNS zones for private endpoints.

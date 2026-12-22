@@ -77,8 +77,13 @@ The company does this by hand, for both starting points, before the first run.
   `SERVICE_CONTROL_POLICY` and `S3_POLICY`.
 - gcp: in the project the factory's identity runs from, enable these APIs:
   `orgpolicy.googleapis.com`, `cloudbilling.googleapis.com`,
-  `cloudresourcemanager.googleapis.com`, `serviceusage.googleapis.com`, `iam.googleapis.com` and
-  `logging.googleapis.com`.
+  `cloudresourcemanager.googleapis.com`, `serviceusage.googleapis.com`, `iam.googleapis.com`,
+  `logging.googleapis.com`, `sts.googleapis.com`, `iamcredentials.googleapis.com` and
+  `compute.googleapis.com`. Keyless sign-in needs `sts` and `iamcredentials`; attaching projects
+  to a Shared VPC needs `compute`.
+
+The aws policy types and the gcp APIs come from the providers' documentation and are not yet
+proven live.
 
 ### The factory's identity
 
@@ -419,6 +424,12 @@ The network team also provides:
   DNS zones for private endpoints
 - on gcp, for a GKE subnet, two secondary ranges, one for pods and one for services
 
+An azure item with a private endpoint receives the zones' resource IDs through its setting
+`private_dns_zones`, a map of zone name to ID, default `{}`. It is left empty when the company's
+own automation registers endpoints.
+
+These network needs come from the providers' documentation and are not yet proven live.
+
 ## Access
 
 `access` is sorted and has no repeats. It holds `reader` for the request's `owner_group` and for
@@ -466,7 +477,7 @@ Until then such a guardrail is not enforced.**
 | `identity_keys` | no long-lived identity keys | SCP denying `iam:CreateUser` and `iam:CreateAccessKey` | Azure Policy denying storage shared key access | org policy `iam.disableServiceAccountKeyCreation` |
 | `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes and databases | always on | always on |
 | `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `account` | project log sink by `account`; grant its writer on the destination |
-| `required_tags` | resources carry these tags | tag policy or SCP where supported, else `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
+| `required_tags` | resources carry these tags | `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
 
 - `account` attaches each control to the one account, subscription or project.
 - A value of `allowed`, `optional` or `local` applies nothing.
