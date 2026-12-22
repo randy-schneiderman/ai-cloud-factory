@@ -65,15 +65,23 @@ def _changes_the_command(argument):
     return cut_short or value.startswith(_REFUSED_VALUES)
 
 
-def _is_read_only(argv, read_only):
+def _arguments(argv, read_only):
+    """The words after the read-only command that `argv` starts with, or None if it is none."""
     for prefix in read_only:
         if prefix and tuple(argv[:len(prefix)]) == tuple(prefix):
-            return not any(_changes_the_command(word) for word in argv[len(prefix):])
-    return False
+            return argv[len(prefix):]
+    return None
 
 
-def runner(cloud: str) -> Run:
-    """The `run` of one cloud's detector, which starts only what its `READ_ONLY` allows."""
+def _one_line(stderr):
+    return " ".join(stderr.decode("utf-8", "replace").split())
+
+
+def runner(cloud: str, note: Callable[[str], None]) -> Run:
+    """The `run` of one cloud's detector, which starts only what its `READ_ONLY` allows.
+
+    `note` gets what a command that succeeded warned of: what it read may be incomplete.
+    """
     read_only = _module(cloud).READ_ONLY
 
     def run(argv):
@@ -82,8 +90,12 @@ def runner(cloud: str) -> Run:
         def refuse(message):
             return SpecError([f"{command}: {message}"])
 
-        if not _is_read_only(argv, read_only):
+        arguments = _arguments(argv, read_only)
+        if arguments is None:
             raise refuse("is not a read-only command that detect may run")
+        for word in arguments:
+            if _changes_the_command(word):
+                raise refuse(f"detect may not pass the argument {word}")
         program = argv[0]
         try:
             # No shell, and nothing to read: a CLI that asks a question gets no yes.
@@ -96,10 +108,13 @@ def runner(cloud: str) -> Run:
             raise refuse(f"took more than {TIMEOUT} seconds") from error
         except (OSError, ValueError) as error:
             raise refuse(f"cannot be run ({error})") from error
+        said = _one_line(done.stderr)
         if done.returncode:
-            said = " ".join(done.stderr.decode("utf-8", "replace").split())[:500]
+            said = said[-500:]  # the error comes after the warnings
             raise refuse(f"failed ({said or f'exit status {done.returncode}'}); check that you "
                          f"are signed in (`{_SIGN_IN.get(program, program)}`) and may read this")
+        if said:
+            note(f"note: {command}: warned: {said}")
         try:
             return json.loads(done.stdout)
         except (ValueError, RecursionError) as error:

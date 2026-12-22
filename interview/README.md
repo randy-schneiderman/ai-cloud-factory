@@ -27,7 +27,8 @@ Run `detect` first, from the factory's folder, with the cloud's command line sig
 PYTHONPATH=src python3 -m cloud_factory.cli detect aws   # or azure, gcp
 ```
 
-It only reads. Show the person its findings and the steps it says to do by hand. It prints an
+It only reads. Show the person its findings and the steps it says to do by hand, and any `note:`
+lines: a command warned of something, so what was read may be incomplete. It prints an
 answers file, and its answers are suggestions: confirm each one with the person, and keep only
 those they agree with. It may not suggest every answer, so still go through all the questions. If
 it says it does not support the cloud yet, go on without it.

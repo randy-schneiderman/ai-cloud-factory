@@ -197,13 +197,20 @@ def _run_interview(args):
 
 
 def _run_detect(args):
-    found = detect(args.cloud, runner(args.cloud))
+    # A note is shown at once, so that it is seen also when a later command fails.
+    found = detect(args.cloud, runner(args.cloud, lambda line: _report([line])))
+    known = {question["id"] for question in _questions(None)}
+    unknown = [f"detect {args.cloud}: {name}: is not a question"
+               for name in found.answers if name not in known]
+    if unknown:
+        raise SpecError(unknown)
     comments = [f"Suggested by `detect {args.cloud}`. Confirm each answer before using it."]
     for title, lines in (("Findings", found.findings), ("To do by hand", found.by_hand)):
         if lines:
             # What a cloud calls something must not end its comment line.
             comments += [f"{title}:", *(f"- {_visible(line)}" for line in lines)]
-    answers = {"cloud": args.cloud, "starting_point": found.starting_point, **found.answers}
+    own = {"cloud": args.cloud, "starting_point": found.starting_point}
+    answers = {**own, **found.answers, **own}  # these two come first and are not overridden
     return "".join(f"# {line}\n" for line in comments) + dump_yaml(answers)
 
 

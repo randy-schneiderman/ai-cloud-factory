@@ -54,6 +54,10 @@ def no_process(monkeypatch):
     monkeypatch.setattr(subprocess, "run", refuse)
 
 
+def no_notes(line):
+    raise AssertionError(f"unexpected note: {line}")
+
+
 def problem(run, argv):
     with pytest.raises(SpecError) as raised:
         run(argv)
@@ -75,7 +79,7 @@ def problem(run, argv):
 ])
 def test_only_read_only_commands_run(monkeypatch, no_process, argv):
     install(monkeypatch, found())
-    assert "is not a read-only command" in problem(runner("aws"), argv)
+    assert "is not a read-only command" in problem(runner("aws", no_notes), argv)
 
 
 @pytest.mark.parametrize("extra", [
@@ -99,12 +103,17 @@ def test_only_read_only_commands_run(monkeypatch, no_process, argv):
 ])
 def test_arguments_that_change_a_command_are_refused(monkeypatch, no_process, extra):
     install(monkeypatch, found())
-    assert "is not a read-only command" in problem(runner("aws"), LIST_ROOTS + extra)
+    line = problem(runner("aws", no_notes), LIST_ROOTS + extra)
+    refused = next(word for word in extra if word.startswith(("--endpoint", "--no-", "--ca-",
+                   "--cli-", "--flags", "--impersonate", "--access", "--debug", "--log", "@"))
+                   or "://" in word or "=@" in word)
+    assert line.endswith(f": detect may not pass the argument {refused}")
+    assert "read-only" not in line
 
 
 def test_an_empty_allowlist_entry_allows_nothing(monkeypatch, no_process):
     install(monkeypatch, found(), read_only=((),))
-    assert "is not a read-only command" in problem(runner("aws"), LIST_ROOTS)
+    assert "is not a read-only command" in problem(runner("aws", no_notes), LIST_ROOTS)
 
 
 # ---- running a command ----
@@ -114,30 +123,55 @@ def test_an_allowed_command_returns_its_json(monkeypatch, cli_on_path):
     # Whatever it asks, it gets no answer: nothing is on stdin.
     cli_on_path("aws", "import json; print(json.dumps([sys.argv[1:], sys.stdin.read()]))")
     extra = ["--output", "json", "--parent-id=r-ab12", "a;b $(c)"]
-    assert runner("aws")(LIST_ROOTS + extra) == [LIST_ROOTS[1:] + extra, ""]
+    assert runner("aws", no_notes)(LIST_ROOTS + extra) == [LIST_ROOTS[1:] + extra, ""]
 
 
 def test_missing_cli_says_which_to_install(monkeypatch, cli_on_path):
     for cloud, program, product in (("aws", "aws", "AWS CLI"), ("azure", "az", "Azure CLI"),
                                     ("gcp", "gcloud", "Google Cloud CLI")):
         install(monkeypatch, found(), cloud, ((program, "list"),))
-        line = problem(runner(cloud), [program, "list"])
+        line = problem(runner(cloud, no_notes), [program, "list"])
         assert line.startswith(f"{program} list: ") and f"install the {product}" in line
 
 
 def test_a_failing_command_is_named_and_says_to_sign_in(monkeypatch, cli_on_path):
     install(monkeypatch, found())
     cli_on_path("aws", "print('Unable to locate\\n\\ncredentials', file=sys.stderr); sys.exit(255)")
-    line = problem(runner("aws"), LIST_ROOTS)
+    line = problem(runner("aws", no_notes), LIST_ROOTS)
     assert line.startswith("aws organizations list-roots: ")
     assert "Unable to locate credentials" in line and "signed in" in line
+
+
+def test_the_quote_keeps_the_end_of_what_was_said(monkeypatch, cli_on_path):
+    install(monkeypatch, found())
+    cli_on_path("aws", "print('WARNING: old\\n' * 100 + 'ERROR: the real one', file=sys.stderr);"
+                       " sys.exit(1)")
+    line = problem(runner("aws", no_notes), LIST_ROOTS)
+    assert "ERROR: the real one" in line and len(line) < 700
+
+
+def test_warnings_of_a_command_that_succeeds_are_shown(monkeypatch, cli_on_path, capsys):
+    install(monkeypatch, lambda run: found(findings=[str(run(LIST_ROOTS))])(run))
+    cli_on_path("aws", "print('WARNING: Please run az login\\n\\x1b[2Jmore', file=sys.stderr);"
+                       " print('[]')")
+    assert main(["detect", "aws"]) == 0
+    out, err = capsys.readouterr()
+    assert err == ("note: aws organizations list-roots: warned: "
+                   "WARNING: Please run az login \\x1b[2Jmore\n")
+    assert parse_yaml(out)["cloud"] == "aws" and "# - []" in out
+
+
+def test_a_command_that_says_nothing_but_blank_lines_gives_no_note(monkeypatch, cli_on_path):
+    install(monkeypatch, found())
+    cli_on_path("aws", "print(' \\n', file=sys.stderr); print('[]')")
+    assert runner("aws", no_notes)(LIST_ROOTS) == []
 
 
 @pytest.mark.parametrize("body", ["print('not json')", "pass", "print('[' * 100000)"])
 def test_output_that_is_not_json(monkeypatch, cli_on_path, body):
     install(monkeypatch, found())
     cli_on_path("aws", body)
-    assert "did not print JSON" in problem(runner("aws"), LIST_ROOTS)
+    assert "did not print JSON" in problem(runner("aws", no_notes), LIST_ROOTS)
 
 
 def test_a_command_has_60_seconds(monkeypatch, cli_on_path):
@@ -145,7 +179,7 @@ def test_a_command_has_60_seconds(monkeypatch, cli_on_path):
     monkeypatch.setattr(detection, "TIMEOUT", 0.2)
     install(monkeypatch, found())
     cli_on_path("aws", "time.sleep(30)")
-    assert "took more than 0.2 seconds" in problem(runner("aws"), LIST_ROOTS)
+    assert "took more than 0.2 seconds" in problem(runner("aws", no_notes), LIST_ROOTS)
 
 
 # ---- the command line ----
@@ -189,6 +223,19 @@ def test_findings_cannot_break_out_of_comments(monkeypatch, capsys, break_):
     answers = parse_yaml(out)
     assert set(answers) == {"cloud", "starting_point", "company"}  # no line of its own
     assert answers["company"].startswith("OU named a")
+
+
+def test_an_answer_that_is_no_question_is_refused(monkeypatch, capsys):
+    install(monkeypatch, found({"root_id": "r-ab12", "biling_id": "1"}))
+    assert main(["detect", "aws"]) == 1
+    assert capsys.readouterr() == ("", "detect aws: biling_id: is not a question\n")
+
+
+def test_answers_do_not_override_the_cloud_or_the_starting_point(monkeypatch, capsys):
+    install(monkeypatch, found({"cloud": "gcp", "starting_point": "new", "company": "acme"}))
+    assert main(["detect", "aws"]) == 0
+    assert parse_yaml(capsys.readouterr().out) == {
+        "cloud": "aws", "starting_point": "existing", "company": "acme"}
 
 
 def test_cloud_without_a_detector_yet(monkeypatch, capsys):
