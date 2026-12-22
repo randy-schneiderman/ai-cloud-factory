@@ -54,11 +54,15 @@ def _naming_pattern(company, boundary):
                   company["naming"]["resource"])
 
 
+def is_offered(item: CatalogItem, cloud: str) -> bool:
+    """Whether teams may use an approved item. Modules and the factory's own items are not."""
+    return item.tier != "module" and item.item not in {f"{cloud}/{name}"
+                                                       for name in _FACTORY_ITEMS}
+
+
 def _offered(boundary, approved):
     """The items a team may use, blueprints first, then by name."""
-    factory_items = {f"{boundary.cloud}/{name}" for name in _FACTORY_ITEMS}
-    items = [item for item in approved.values()
-             if item.tier != "module" and item.item not in factory_items]
+    items = [item for item in approved.values() if is_offered(item, boundary.cloud)]
     return [{"item": item.item, "tier": item.tier, "version": item.version, "fits": item.fits,
              "needs_network": item.needs_network, "locked": item.locked,
              "settings_schema": item.settings}

@@ -25,6 +25,10 @@ _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # Settings are copied into the handoff file, so they cannot point anywhere, even at themselves.
 _REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef", "$defs", "$id", "$anchor",
                        "$dynamicAnchor", "$recursiveAnchor")
+# All that the top level of `settings` may hold. A condition between settings would stop being
+# enforced as soon as one of them took another item's output.
+_TOP_KEYWORDS = ("type", "properties", "required", "additionalProperties", "title",
+                 "description")
 # The JSON Schema keywords that hold further schemas: one, a list, or a map of name to schema.
 _ONE_SCHEMA = ("additionalProperties", "items", "contains", "not", "if", "then", "else",
                "propertyNames", "unevaluatedItems", "unevaluatedProperties", "contentSchema")
@@ -49,12 +53,52 @@ class CatalogItem:
 
 # ---- rules for one item.yaml, shared by load_item and check_catalog ----
 
-def _reference_problems(schema, path):
-    """Find reference keywords. Only schemas are searched, not setting names or values."""
+def _has_inner_anchor(pattern):
+    """Whether an unescaped `$` outside a character class comes before the end.
+
+    Only a final `$` is checked strictly; elsewhere Python lets a newline follow it.
+    """
+    index, in_class = 0, False
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\":
+            index += 1
+        elif in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+            # A `]` that comes first, also after `^`, is one of the characters.
+            index += pattern[index + 1:index + 2] == "^"
+            index += pattern[index + 1:index + 2] == "]"
+        elif pattern.startswith("(?#", index):  # a comment
+            end = pattern.find(")", index)
+            index = len(pattern) if end < 0 else end
+        elif char == "$" and index != len(pattern) - 1:
+            return True
+        index += 1
+    return False
+
+
+def _keyword_problems(schema, path):
+    """Find rules that would not be fully enforced, in this schema and the ones inside it.
+
+    Only schemas are searched, not setting names or values.
+    """
     if not isinstance(schema, dict):
         return []
     problems = [f"{path}.{key}: is not allowed; write the setting out in full"
                 for key in schema if key in _REFERENCE_KEYWORDS]
+    if "$schema" in schema:  # switches the checker back to its unadjusted rules
+        problems.append(f"{path}.$schema: is not allowed; remove it")
+    if "patternProperties" in schema:
+        problems.append(f"{path}.patternProperties: is not allowed; "
+                        "name each setting under properties")
+    if "format" in schema and schema["format"] != "date":
+        problems.append(f"{path}.format: only date is checked; use pattern instead")
+    pattern = schema.get("pattern")
+    if isinstance(pattern, str) and _has_inner_anchor(pattern):
+        problems.append(f"{path}.pattern: `$` may only be the last character; "
+                        "group the choices, as in ^(a|b)$")
     children = [(f"{path}.{key}", schema[key]) for key in _ONE_SCHEMA if key in schema]
     for key in _LIST_OF_SCHEMAS:
         if isinstance(schema.get(key), list):
@@ -64,25 +108,27 @@ def _reference_problems(schema, path):
         if isinstance(schema.get(key), dict):
             children += [(f"{path}.{key}.{name}", child) for name, child in schema[key].items()]
     return problems + [problem for where, child in children
-                       for problem in _reference_problems(child, where)]
+                       for problem in _keyword_problems(child, where)]
 
 
 def _settings_problems(settings):
-    """Unknown settings must be an error, and no setting may take a reserved name."""
+    """Unknown settings must be an error, no setting may take a reserved name, and every
+    rule must be one that is enforced."""
     problems = []
     if settings.get("type") != "object":
         problems.append("settings.type: must be object")
     if settings.get("additionalProperties") is not False:
         problems.append("settings.additionalProperties: must be false, "
                         "so that unknown settings are rejected")
-    if "patternProperties" in settings:
-        problems.append("settings.patternProperties: is not allowed; "
-                        "name each setting under properties")
+    # These are reported below, at any depth.
+    elsewhere = (*_REFERENCE_KEYWORDS, "$schema", "patternProperties")
+    problems += [f"settings.{key}: is not allowed here; put rules inside one setting's own schema"
+                 for key in settings if key not in _TOP_KEYWORDS and key not in elsewhere]
     properties = settings.get("properties")
     if isinstance(properties, dict):
         problems += [f"settings.properties.{name}: {name} is a reserved name; rename the setting"
                      for name in properties if name in _RESERVED_SETTINGS]
-    return problems + _reference_problems(settings, "settings")
+    return problems + _keyword_problems(settings, "settings")
 
 
 def _item_problems(doc):

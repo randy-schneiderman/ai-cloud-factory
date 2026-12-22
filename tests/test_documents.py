@@ -79,3 +79,15 @@ def test_load_problems_name_the_file(tmp_path, content):
         path.write_bytes(content)
     with pytest.raises(SpecError, match="spec.yaml"):
         load_yaml(path)
+
+
+@pytest.mark.parametrize("number", [".nan", ".NaN", ".inf", "-.inf", "+.Inf", "1.0e+999",
+                                    "!!float nan"])
+def test_numbers_without_a_value_are_rejected(number):
+    with pytest.raises(SpecError) as error:
+        parse_yaml(f"a:\n  b: [1, {number}]\nc: &x {number}\nd: *x\n")
+    assert [line.split(":")[0] for line in error.value.problems] == ["a.b[1]", "c", "d"]
+
+
+def test_ordinary_numbers_and_quoted_words_are_kept():
+    assert parse_yaml('a: 1.5\nb: ".nan"\n') == {"a": 1.5, "b": ".nan"}

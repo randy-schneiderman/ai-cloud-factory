@@ -4,6 +4,8 @@ from dataclasses import replace
 import pytest
 
 from cloud_factory.apps import Use, check_app
+from cloud_factory.catalog import load_item
+from cloud_factory.documents import parse_yaml
 from cloud_factory.errors import SpecError
 
 TRUSTED = [{"group": "team-orders", "boundaries": ["*"]}]
@@ -303,3 +305,59 @@ def test_other_from_values_are_ordinary(check, approved, value):
 def test_ordinary_from_value_checked_against_schema(check):
     with pytest.raises(SpecError, match=r"use\[0\]\.settings\.allowed_client: must be text"):
         check(api(allowed_client={"from": "x.y", "more": 1}))
+
+
+# ---- the gate end to end ----
+
+def test_item_whose_pattern_lets_a_newline_through_cannot_be_approved(catalog_repo):
+    catalog_repo.release("aws/solutions/api-postgres", "1.2.0", settings={
+        "type": "object", "additionalProperties": False,
+        "properties": {"allowed_client": {"type": "string", "pattern": "^web$|^app$"}}})
+    with pytest.raises(SpecError, match=r"allowed_client\.pattern"):
+        load_item(catalog_repo.path, "https://example.com/c.git", "aws/api-postgres", "1.2.0")
+
+
+@pytest.mark.parametrize("number", [".nan", ".inf", "-.inf"])
+def test_number_without_a_value_never_reaches_the_limits(check, approved, number):
+    change(approved, "aws/api-postgres",
+           {"size": {"type": "number", "minimum": 1, "maximum": 10}})
+    with pytest.raises(SpecError, match=r"use\[0\]\.settings\.size"):
+        check(*parse_yaml(f"""
+use:
+  - solution: aws/api-postgres
+    no_blueprint_fits: none has a database
+    settings: {{ size: {number} }}
+""")["use"])
+
+
+def test_newly_approved_item_means_the_handoff_is_out_of_date(build, check, approved):
+    newer = approved.pop("aws/private-ai-docs")
+    published = build(trusted=[])
+    approved[newer.item] = newer
+    [problem] = problems_of(check, blueprint(newer.item), published=published)
+    assert "published handoff is out of date" in problem
+
+
+def chain(length, **first):
+    """Uses that each take the database host of the one before."""
+    uses = [solution(name="s0", settings=first)]
+    uses += [solution(name=f"s{i}", settings={"allowed_client": wire(f"s{i - 1}.database_host")})
+             for i in range(1, length)]
+    return uses
+
+
+def test_long_chain_of_wiring(check):
+    assert len(check(*chain(1200), trusted=True)) == 1200
+
+
+def test_long_circle_of_wiring(check):
+    with pytest.raises(SpecError, match="circle: s0 -> s1199 -> ") as caught:
+        check(*chain(1200, allowed_client=wire("s1199.database_host")), trusted=True)
+    assert len(caught.value.problems) == 1
+
+
+def test_two_separate_circles_are_both_reported(check):
+    def looped(name, other):
+        return solution(name=name, settings={"allowed_client": wire(f"{other}.database_host")})
+    found = problems_of(check, looped("a", "b"), looped("b", "a"), looped("c", "c"), trusted=True)
+    assert [line.rpartition("circle: ")[2] for line in found] == ["a -> b -> a", "c -> c"]

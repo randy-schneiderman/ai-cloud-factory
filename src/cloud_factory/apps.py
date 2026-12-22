@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from .catalog import CatalogItem
 from .errors import SpecError
+from .handoff import is_offered
 from .schemas import validate, value_problems
 
 # The word in an app spec that names an item, which is also that item's tier.
@@ -26,6 +27,9 @@ class Use:
     `settings` has the item's locked values applied. `wired` names the settings that take
     another use's output; each keeps its `{"from": "<use name>.<output>"}` value. Any setting
     not in `wired` is an ordinary value, even if it looks the same.
+
+    A wired value is only known once the app is deployed, so nothing here checks it against the
+    setting's schema. The item's module must enforce the rules about that value itself.
     """
     name: str
     item: CatalogItem
@@ -84,10 +88,10 @@ def _approved_item(where, name, published, approved):
     """The item if both the published handoff and the company approve it, and why not if not."""
     offered = {entry["item"]: entry for entry in published["catalog"]}
     ask = _ask(published["platform_team"])
-    if name not in offered:
+    entry, item = offered.get(name), approved.get(name)
+    if entry is None and not (item and is_offered(item, published["boundary"]["cloud"])):
         return None, [f"{where}: {name} is not an approved item for this boundary; {ask}"]
-    entry, item = offered[name], approved.get(name)
-    if item is None or (item.version, item.locked) != (entry["version"], entry["locked"]):
+    if not (entry and item) or (item.version, item.locked) != (entry["version"], entry["locked"]):
         return None, [f"{where}: the published handoff is out of date for {name}; "
                       f"the factory has to publish it again; {ask}"]
     problems = []
@@ -172,10 +176,12 @@ def _setting_problems(entry, named, may_combine, ask):
             problems.append(f"{where}: {other} has no output {output}; its outputs: {outputs}")
     plain.update(entry.item.locked)
     entry.settings = copy.deepcopy(plain)
-    # A wired setting gets its value when the app is deployed, so it is not missing.
-    supplied = {f"{entry.path}.settings.{name}: is required but missing" for name in entry.wires}
-    found = value_problems(plain, entry.item.settings, [entry.path, "settings"])
-    return problems + [problem for problem in found if problem not in supplied]
+    # A wired setting gets its value when the app is deployed, so it is not missing. The catalog
+    # allows `required` only at the top level of settings, so this is the only place to look.
+    required = [name for name in entry.item.settings.get("required", [])
+                if name not in entry.wires]
+    schema = {**entry.item.settings, "required": required}
+    return problems + value_problems(plain, schema, [entry.path, "settings"])
 
 
 def _combining_problems(entries, may_combine, ask):
@@ -190,23 +196,27 @@ def _combining_problems(entries, may_combine, ask):
 
 def _circle_problems(named):
     """No use may wait, directly or through others, for its own output."""
-    waits_for = {name: [other for other, _ in (entry.wires or {}).values() if other in named]
+    waits_for = {name: dict.fromkeys(other for other, _ in (entry.wires or {}).values()
+                                     if other in named)
                  for name, entry in named.items()}
-    problems, done, trail = [], set(), []
-
-    def follow(name):
-        if name in trail:
-            circle = [*trail[trail.index(name):], name]
-            problems.append(f"use: the wiring goes in a circle: {' -> '.join(circle)}")
-        elif name not in done:
-            trail.append(name)
-            for other in waits_for[name]:
-                follow(other)
-            trail.pop()
-            done.add(name)
-
-    for name in waits_for:
-        follow(name)
+    problems, done = [], set()
+    # Followed with a list of its own, because a long chain would overflow Python's stack.
+    for start in waits_for:
+        if start in done:
+            continue
+        trail = {start: iter(waits_for[start])}  # the uses being followed, in order
+        while trail:
+            name = next(reversed(trail))
+            other = next(trail[name], None)
+            if other is None:
+                del trail[name]
+                done.add(name)
+            elif other in trail:
+                path = list(trail)
+                circle = [*path[path.index(other):], other]
+                problems.append(f"use: the wiring goes in a circle: {' -> '.join(circle)}")
+            elif other not in done:
+                trail[other] = iter(waits_for[other])
     return problems
 
 

@@ -1,4 +1,5 @@
 """Safe YAML in and out."""
+import math
 from pathlib import Path
 
 import yaml
@@ -8,6 +9,7 @@ from .errors import SpecError
 _TIMESTAMP = "tag:yaml.org,2002:timestamp"
 _MERGE = "tag:yaml.org,2002:merge"
 _TEXT = "tag:yaml.org,2002:str"
+_FLOAT = "tag:yaml.org,2002:float"
 
 
 class _Loader(yaml.SafeLoader):
@@ -28,17 +30,31 @@ class _Dumper(yaml.SafeDumper):
         return True
 
 
-def _key_problems(node, path, open_nodes, checked):
-    """Find repeated or non-text keys, and values that contain themselves."""
+def _is_unbounded(node):
+    """Whether a number is .nan or infinite. No limit in a schema holds against those."""
+    if node.tag != _FLOAT:
+        return False
+    try:
+        return not math.isfinite(yaml.constructor.SafeConstructor().construct_yaml_float(node))
+    except ValueError:
+        return False  # not a number at all; reading the document reports it
+
+
+def _node_problems(node, path, open_nodes, checked):
+    """Find repeated or non-text keys, unusable numbers, and values that contain themselves."""
     if id(node) in open_nodes:
         return [f"{path}: refers back to itself"]
-    if id(node) in checked or isinstance(node, yaml.ScalarNode):
+    if isinstance(node, yaml.ScalarNode):
+        if _is_unbounded(node):
+            return [f"{path}: must be an ordinary number, not .nan or .inf"]
+        return []
+    if id(node) in checked:
         return []
     open_nodes.add(id(node))
     problems = []
     if isinstance(node, yaml.SequenceNode):
         for index, child in enumerate(node.value):
-            problems += _key_problems(child, f"{path}[{index}]", open_nodes, checked)
+            problems += _node_problems(child, f"{path}[{index}]", open_nodes, checked)
     else:
         seen = set()
         for key, value in node.value:
@@ -52,7 +68,7 @@ def _key_problems(node, path, open_nodes, checked):
                 problems.append(f"{where}: appears twice")
             else:
                 seen.add(name)
-            problems += _key_problems(value, where, open_nodes, checked)
+            problems += _node_problems(value, where, open_nodes, checked)
     open_nodes.discard(id(node))
     checked.add(id(node))
     return problems
@@ -66,7 +82,7 @@ def parse_yaml(text: str) -> dict:
             node = loader.get_single_node()
             if not isinstance(node, yaml.MappingNode):
                 raise SpecError(["spec: must be a set of `name: value` lines"])
-            problems = _key_problems(node, "", set(), set())
+            problems = _node_problems(node, "", set(), set())
             if problems:
                 raise SpecError(problems)
             return loader.construct_document(node)

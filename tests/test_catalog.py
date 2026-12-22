@@ -287,3 +287,57 @@ def test_branch_named_like_the_tag_is_not_read(catalog_repo):
     assert load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0").fits == "tagged"
     with pytest.raises(SpecError, match="no usable tag"):
         load_item(catalog_repo.path, URL, "aws/api-postgres", "2.0.0")
+
+
+# ---- settings are held to what the checker fully enforces ----
+
+def of_setting(**schema):
+    return settings(properties={"a": schema})
+
+
+@pytest.mark.parametrize("bad, where", [
+    (of_setting(type="string", pattern="^a$|^b$"), "properties.a.pattern"),
+    (of_setting(type="string", pattern="^(a$)"), "properties.a.pattern"),
+    (of_setting(type="string", pattern="a$\\b"), "properties.a.pattern"),
+    (of_setting(type="string", pattern="(?#[)^a$|b"), "properties.a.pattern"),
+    (of_setting(type="array", items={"pattern": "^a$|b"}), "properties.a.items.pattern"),
+    (of_setting(type="object", propertyNames={"pattern": "a$|b"}), "propertyNames.pattern"),
+    (of_setting(type="object", patternProperties={"^x$": {}}), "properties.a.patternProperties"),
+    (of_setting(anyOf=[{"patternProperties": {}}]), "anyOf[0].patternProperties"),
+    (of_setting(type="string", format="email"), "properties.a.format"),
+    (of_setting(type="array", items={"format": "ipv4"}), "properties.a.items.format"),
+    (of_setting(**{"$schema": "https://json-schema.org/draft/2020-12/schema"}),
+     "properties.a.$schema"),
+])
+def test_rules_that_would_not_be_enforced_are_refused(bad, where, catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=bad)
+    for found in (problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0"),
+                  problems(check_catalog, catalog_repo.path)):
+        assert any(f"{where}: " in line for line in found)
+
+
+@pytest.mark.parametrize("pattern", ["^a$", "^(a|b)$", r"^a\$b$", "^[$a]+$", "^[]$]+$",
+                                     "^[^]$]+$", r"^[\]$]+$", r"a\$"])
+def test_patterns_that_are_enforced_are_accepted(pattern, catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=of_setting(type="string", pattern=pattern))
+    check_catalog(catalog_repo.path)
+
+
+def test_date_format_and_rules_inside_a_setting_are_accepted(catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=settings(
+        title="t", description="d", required=["a"], properties={
+            "a": {"type": "string", "format": "date"},
+            "b": {"type": "object", "minProperties": 1, "anyOf": [{"required": ["c"]}],
+                  "dependentRequired": {"c": ["d"]}}}))
+    check_catalog(catalog_repo.path)
+
+
+@pytest.mark.parametrize("keyword, value", [
+    ("if", {}), ("then", {}), ("anyOf", [{}]), ("allOf", [{}]), ("oneOf", [{}]), ("not", {}),
+    ("dependentRequired", {}), ("dependentSchemas", {}), ("minProperties", 1),
+    ("propertyNames", {}), ("default", {})])
+def test_no_conditions_between_settings(keyword, value, catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=settings(**{keyword: value}))
+    for found in (problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0"),
+                  problems(check_catalog, catalog_repo.path)):
+        assert any(f"settings.{keyword}: " in line for line in found)
