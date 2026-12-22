@@ -331,12 +331,14 @@ def app_tf(render_with):
 
 
 @pytest.fixture
-def trusted_tf(build, approved):
+def trusted_tf(build, approved, company):
     """A trusted team's app: a worker that takes the API's database host."""
-    handoff = build(trusted=[{"group": "team-orders", "boundaries": ["*"]}])
+    company["iam"]["trusted"] = [{"group": "team-orders", "boundaries": ["*"]}]
+    handoff = build()
     app = {"schema": "app/v1", "boundary": "./handoff.dev.yaml", "use": [
         {"solution": "aws/vm-backup", "name": "worker", "no_blueprint_fits": "no worker",
          "settings": {"database_host": {"from": "api.database_host"}}},
         {"solution": "aws/api-postgres", "name": "api", "no_blueprint_fits": "no database"},
     ]}
-    return render_app(handoff, check_app(app, copy.deepcopy(handoff), handoff, approved))
+    return render_app(handoff, check_app(app, copy.deepcopy(handoff), handoff, approved,
+                                         company, TODAY))

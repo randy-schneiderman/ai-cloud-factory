@@ -75,11 +75,12 @@ def _storage_problems(boundary, state):
     return []
 
 
-def _may_combine(company, boundary):
-    """Whether the boundary's owners are trusted developers there."""
-    return any(trust["group"] == boundary.owner_group
-               and any(fnmatchcase(boundary.id, pattern) for pattern in trust["boundaries"])
-               for trust in company["iam"]["trusted"])
+def permissions_for(company: dict, boundary_id: str, owner_group: str | None) -> dict:
+    """What the company spec lets the owners of a boundary do there."""
+    trusted = any(trust["group"] == owner_group
+                  and any(fnmatchcase(boundary_id, pattern) for pattern in trust["boundaries"])
+                  for trust in company["iam"]["trusted"])
+    return {"may_combine_solutions": trusted}
 
 
 def _naming_pattern(company, boundary):
@@ -109,7 +110,8 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
     """The handoff of one boundary, sharing nothing with the arguments.
 
     `company` is the effective settings, `account` the outputs of the account root and
-    `outputs` those of the boundary root. Raises SpecError if a result is not what the handoff needs.
+    `outputs` those of the boundary root. Raises SpecError if a result is not what the handoff
+    needs.
     """
     problems = _result_problems(company, boundary, account, outputs)
     if isinstance(account, dict) and "cloud_id" in account:
@@ -129,7 +131,7 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
         "naming": {"pattern": _naming_pattern(company, boundary)},
         "tags": boundary_tags(company, boundary, today=today),
         "network": network_of(boundary),
-        "permissions": {"may_combine_solutions": _may_combine(company, boundary)},
+        "permissions": permissions_for(company, boundary.id, boundary.owner_group),
         "catalog": _offered(boundary, approved),
         "platform_team": company["platform_team"],
     })

@@ -218,8 +218,10 @@ def test_summary_names_each_exception(questions, answers):
 
 
 def test_summary_without_exceptions(existing_spec):
-    assert ("## Exceptions to guardrails\n\nAn exception stops applying after its expiry date."
-            "\n\nNone.") in summary(existing_spec)
+    assert ("## Exceptions to guardrails\n\nAn exception no longer counts after its expiry date, "
+            "but it stays in force in the cloud until `account`, `boundary` and `handoff` are run "
+            "again and their results applied. Nothing does that by itself yet.\n\nNone."
+            ) in summary(existing_spec)
 
 
 def test_summary_ignores_settings_equal_to_the_default(existing_spec):

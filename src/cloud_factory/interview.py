@@ -245,6 +245,8 @@ def summary(company_spec: dict) -> str:
             ("Changed from the defaults", [], changed),
             ("Settings that have no default", [], own),
             ("Exceptions to guardrails",
-             ["An exception stops applying after its expiry date.", ""], exceptions)):
+             ["An exception no longer counts after its expiry date, but it stays in force in the "
+              "cloud until `account`, `boundary` and `handoff` are run again and their results "
+              "applied. Nothing does that by itself yet.", ""], exceptions)):
         lines += [f"## {title}", "", *note, *(body or ["None."]), ""]
     return "\n".join(lines)

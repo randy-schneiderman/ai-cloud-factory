@@ -1,5 +1,6 @@
 import copy
 from dataclasses import replace
+from datetime import date
 
 import pytest
 
@@ -7,6 +8,8 @@ from cloud_factory.apps import Use, check_app
 from cloud_factory.catalog import load_item
 from cloud_factory.documents import parse_yaml
 from cloud_factory.errors import SpecError
+
+from conftest import TODAY
 
 TRUSTED = [{"group": "team-orders", "boundaries": ["*"]}]
 
@@ -40,13 +43,16 @@ def check(build):
     """Check an app using `uses` against the handoff the factory would publish now."""
     def run(*uses, trusted=False, published=None):
         published = published or build(trusted=TRUSTED if trusted else [])
-        return check_app(app_of(*uses), copy.deepcopy(published), published, build.approved)
+        company = copy.deepcopy(build.company)
+        company["iam"]["trusted"] = TRUSTED if trusted else []
+        return check_app(app_of(*uses), copy.deepcopy(published), published, build.approved,
+                         company, TODAY)
     return run
 
 
 @pytest.fixture(autouse=True)
-def _remember_approved(build, approved):
-    build.approved = approved
+def _remember_approved(build, approved, company):
+    build.approved, build.company = approved, company
 
 
 def problems_of(run, *uses, **options):
@@ -67,36 +73,37 @@ def change(approved, name, properties=None, required=None, **fields):
 
 # ---- the handoff ----
 
-def test_edited_handoff_rejected(app_doc, handoff, approved):
+def test_edited_handoff_rejected(app_doc, handoff, approved, company):
     edited = copy.deepcopy(handoff)
     edited["permissions"]["may_combine_solutions"] = True
     with pytest.raises(SpecError, match="handoff.*differs from the published copy"):
-        check_app(app_doc, edited, handoff, approved)
+        check_app(app_doc, edited, handoff, approved, company, TODAY)
 
 
-def test_differing_sections_are_named_and_nothing_else_checked(handoff, approved):
+def test_differing_sections_are_named_and_nothing_else_checked(handoff, approved, company):
     edited = copy.deepcopy(handoff)
     edited["network"] = None
     edited["catalog"] = []
     with pytest.raises(SpecError) as caught:
-        check_app(app_of(blueprint("aws/nope")), edited, handoff, approved)
+        check_app(app_of(blueprint("aws/nope")), edited, handoff, approved, company, TODAY)
     [problem] = caught.value.problems
     assert "in network, catalog;" in problem
 
 
-def test_team_input_is_validated(handoff, approved):
+def test_team_input_is_validated(handoff, approved, company):
     edited = copy.deepcopy(handoff)
     del edited["permissions"]
     with pytest.raises(SpecError) as caught:
-        check_app({"schema": "app/v1", "use": [blueprint()]}, edited, handoff, approved)
+        check_app({"schema": "app/v1", "use": [blueprint()]}, edited, handoff, approved,
+                  company, TODAY)
     assert "boundary: is required but missing" in caught.value.problems
     assert "handoff: permissions: is required but missing" in caught.value.problems
 
 
 @pytest.mark.parametrize("app", [None, [], {"schema": "app/v1", "boundary": "x", "use": 5}])
-def test_unreadable_app_rejected(app, handoff, approved):
+def test_unreadable_app_rejected(app, handoff, approved, company):
     with pytest.raises(SpecError):
-        check_app(app, handoff, handoff, approved)
+        check_app(app, handoff, handoff, approved, company, TODAY)
 
 
 def test_schema_problems_do_not_hide_other_problems(check):
@@ -116,6 +123,67 @@ def test_handoff_behind_the_approved_list_rejected(build, check, approved, field
         del approved["aws/api-postgres"]
     [problem] = problems_of(check, api(), published=published)
     assert "published handoff is out of date" in problem
+
+
+def exception(guardrail, value, expires="2026-12-22", boundary="acme-orders-dev"):
+    return {"guardrail": guardrail, "value": value, "boundaries": [boundary],
+            "reason": "test", "expires": expires}
+
+
+@pytest.fixture
+def outdated(handoff, approved, company):
+    """The problems of an ordinary app when the company spec is the changed `company`."""
+    def run(published=handoff, today=TODAY):
+        try:
+            check_app(app_of(blueprint()), copy.deepcopy(published), published, approved,
+                      company, today)
+        except SpecError as error:
+            return error.problems
+        return []
+    return run
+
+
+def out_of_date(names):
+    return [f"handoff: the published handoff is out of date for {names}, which the company spec "
+            "now sets otherwise; the platform team must publish it again; ask the platform team "
+            "at #platform-help, or raise a work item (jira project PLAT, template "
+            "https://example.com/work-item.md)"]
+
+
+def test_expired_exception_makes_the_handoff_out_of_date(outdated, handoff, company):
+    company["exceptions"] = [exception("public_ip", "allowed")]
+    published = copy.deepcopy(handoff)
+    published["guardrails"]["public_ip"]["value"] = "allowed"
+    assert outdated(published) == []  # the expiry day still counts
+    assert outdated(published, date(2026, 12, 23)) == out_of_date("guardrails.public_ip")
+
+
+def test_new_exception_makes_the_handoff_out_of_date(outdated, company):
+    company["exceptions"] = [exception("public_ip", "allowed", boundary="acme-orders-prod")]
+    assert outdated() == []  # it is for another boundary
+    company["exceptions"] = [exception("public_ip", "allowed")]
+    assert outdated() == out_of_date("guardrails.public_ip")
+
+
+def test_trust_given_or_revoked_makes_the_handoff_out_of_date(outdated, build, company):
+    trusted = build(trusted=TRUSTED)
+    assert outdated(trusted) == out_of_date("permissions.may_combine_solutions")
+    company["iam"]["trusted"] = TRUSTED
+    assert outdated(trusted) == []
+    assert outdated() == out_of_date("permissions.may_combine_solutions")
+
+
+def test_trust_is_the_owner_groups_at_this_boundary(outdated, company):
+    company["iam"]["trusted"] = [{"group": "platform-team", "boundaries": ["*"]},
+                                 {"group": "team-orders", "boundaries": ["acme-orders-prod"]}]
+    assert outdated() == []
+
+
+def test_everything_out_of_date_is_named_at_once(outdated, company):
+    company["guardrails"].update(allowed_regions=["us-east-1", "us-west-2"], audit_logs="local")
+    company["iam"]["trusted"] = TRUSTED
+    assert outdated() == out_of_date(
+        "guardrails.audit_logs, guardrails.allowed_regions, permissions.may_combine_solutions")
 
 
 # ---- which items may be used ----

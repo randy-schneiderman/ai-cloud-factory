@@ -147,7 +147,7 @@ class Company:
             "schema": "app/v1", "boundary": "./handoff.dev.yaml",
             "use": [{"blueprint": f"{self.cloud}/data-landing-zone",
                      "settings": {"name": "orders-data"}}], **app_changes})
-        return ("app", app, "--published", published, "--company", self.spec, *self.catalog)
+        return ("app", app, "--today", TODAY, "--published", published, "--company", self.spec, *self.catalog)
 
 
 @pytest.fixture
@@ -422,6 +422,28 @@ def test_app_takes_its_decisions_from_the_published_handoff(aws, ok, fail):
     write(aws.root / "team" / "handoff.dev.yaml", edited)
     assert fail(*argv) == ["handoff: differs from the published copy in permissions; "
                            "use the file the factory published, without changes"]
+
+
+def test_app_refuses_a_handoff_the_company_spec_has_left_behind(aws, ok, fail, monkeypatch):
+    spec = load_yaml(aws.spec)
+    spec["exceptions"] = [{"guardrail": "public_ip", "value": "allowed", "reason": "test",
+                           "boundaries": ["acme-orders-dev"], "expires": TODAY}]
+    write(aws.spec, spec)
+    argv = list(aws.team(ok(*aws.command("handoff"))))
+    ok(*argv)
+    argv[argv.index("--today") + 1] = "2026-12-23"
+    [line] = fail(*argv)
+    assert "the published handoff is out of date for guardrails.public_ip" in line
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is timezone.utc
+            return datetime(2026, 12, 23, 0, 30, tzinfo=tz)
+
+    monkeypatch.setattr(cli, "datetime", Clock)
+    del argv[argv.index("--today"):argv.index("--today") + 2]
+    assert fail(*argv) == [line]
 
 
 @pytest.mark.parametrize("boundary", ["../published/handoff.dev.yaml", "/etc/hostname",

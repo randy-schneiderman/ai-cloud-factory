@@ -300,7 +300,8 @@ def _run_app(args):
         lambda: _published_handoff(args.published),
         lambda: _company(args.company))
     approved = _catalog(company, args.catalog)
-    return to_tf_json(render_app(published, check_app(app, team, published, approved)))
+    uses = check_app(app, team, published, approved, company, args.today)
+    return to_tf_json(render_app(published, uses))
 
 
 def _run_catalog(args):
@@ -406,6 +407,7 @@ def _parser():
     added.add_argument("--company", required=True, metavar="FILE",
                        help=f"the company spec {trusted}")
     catalog_option(added)
+    today_option(added)
     added = command("catalog", _run_catalog, "check a catalog's items")
     added.add_argument("path")
     return parser

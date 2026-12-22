@@ -1,15 +1,17 @@
 """Check an app spec: the gate that keeps a team within what the platform team approved.
 
-The app spec and the team's handoff file are the team's own input. The published handoff and
-the approved items come from the factory, and every decision is taken from those two.
+The app spec and the team's handoff file are the team's own input. The published handoff, the
+company spec and the approved items come from the company, and every decision is taken from those.
 """
 import copy
 import re
 from dataclasses import dataclass
+from datetime import date
 
 from .catalog import CatalogItem
+from .company import guardrails_for
 from .errors import SpecError
-from .handoff import is_offered
+from .handoff import is_offered, permissions_for
 from .schemas import ITEM_NAME, validate, value_problems
 
 # The word in an app spec that names an item, which is also that item's tier.
@@ -66,6 +68,23 @@ def _handoff_problems(team, published):
         problems.append(f"handoff: differs from the published copy in {', '.join(changed)}; "
                         "use the file the factory published, without changes")
     return problems
+
+
+def _outdated_problems(published, company, today):
+    """The published handoff must say what the company spec gives the boundary on `today`."""
+    boundary_id = published["boundary"]["id"]
+    guardrails = guardrails_for(company, boundary_id, today)
+    # The handoff names the boundary's owner in its tags.
+    permissions = permissions_for(company, boundary_id, published["tags"].get("owner"))
+    changed = [f"guardrails.{name}" for name, value in guardrails.items()
+               if published["guardrails"][name]["value"] != value]
+    changed += [f"permissions.{name}" for name, value in permissions.items()
+                if published["permissions"][name] != value]
+    if not changed:
+        return []
+    return [f"handoff: the published handoff is out of date for {', '.join(changed)}, which the "
+            "company spec now sets otherwise; the platform team must publish it again; "
+            f"{_ask(published['platform_team'])}"]
 
 
 def _name_of(given, item):
@@ -220,14 +239,16 @@ def _circle_problems(named):
 
 
 def check_app(app: dict, team_handoff: dict, published_handoff: dict,
-              approved: dict[str, CatalogItem]) -> list[Use]:
+              approved: dict[str, CatalogItem], company: dict, today: date) -> list[Use]:
     """The uses of an app spec, in its order, or SpecError listing every problem.
 
     `app` and `team_handoff` come from the team. `published_handoff` is the factory's own copy
-    of the handoff and `approved` the company's approved items.
+    of the handoff, `company` the effective settings and `approved` the company's approved items.
+    A published handoff that no longer says what `company` gives on `today` is refused.
     """
     problems = _schema_problems(app, "app")
-    handoff_problems = _handoff_problems(team_handoff, published_handoff)
+    handoff_problems = (_handoff_problems(team_handoff, published_handoff)
+                        + _outdated_problems(published_handoff, company, today))
     if handoff_problems or not isinstance(app, dict):
         # Everything below depends on the handoff and on there being an app to read.
         raise SpecError(problems + handoff_problems)
