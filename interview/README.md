@@ -65,27 +65,27 @@ The factory needs Python 3.11 or later with PyYAML and jsonschema.
 
 ## Writing the spec
 
-Run this from the factory's folder. `answers.yaml` holds the answers, and `company.yaml` is the
-company spec in the company's repository; use the real paths of both.
+Run these in the company's repository, where `answers.yaml` holds the answers and `company.yaml`
+is the company spec; use the real paths of both, and of the factory's folder.
 
 ```sh
-PYTHONPATH=src python3 - <<'PY'
-from pathlib import Path
-from cloud_factory.documents import dump_yaml, load_yaml
-from cloud_factory.interview import company_from_answers, summary
-
-questions = load_yaml(Path("src/cloud_factory/data/questions.yaml"))["questions"]
-answers = load_yaml(Path("answers.yaml"))
-target = Path("company.yaml")
-existing = load_yaml(target) if target.exists() else None
-spec = company_from_answers(questions, answers, existing)
-target.write_text(dump_yaml(spec), encoding="utf-8")
-print(summary(spec))
-PY
+export PYTHONPATH=../cloud-factory/src
+python3 -m cloud_factory.cli interview answers.yaml --summary
+python3 -m cloud_factory.cli interview answers.yaml > company.new.yaml && mv company.new.yaml company.yaml
 ```
 
-If it fails, it lists every problem it found. Ask the person about them, correct the answers and
-run it again.
+**If `company.yaml` already exists, add `--existing company.yaml` to both**, or the new file holds
+only what these answers say:
+
+```sh
+python3 -m cloud_factory.cli interview answers.yaml --existing company.yaml --summary
+python3 -m cloud_factory.cli interview answers.yaml --existing company.yaml > company.new.yaml && mv company.new.yaml company.yaml
+```
+
+The first command shows the summary for the person and writes nothing. The second writes the spec.
+Keep the new file and the `mv`: redirecting onto `company.yaml` itself would empty it before it is
+read. If a command fails, it lists every problem it found. Ask the person about them, correct the
+answers and run it again.
 
 **Running the interview again** edits the existing spec: an answered question replaces that
 setting as a whole, so give the complete list or map. An unanswered one stays as it is. An answer
@@ -102,7 +102,8 @@ equal to the default removes the setting from the file. Comments in the old file
 
 ## Finishing
 
-1. Show the person the summary and ask whether it is right.
+1. Show the person the summary and ask whether it is right. If not, correct the answers and run
+   the commands again.
 2. Commit `company.yaml`, and any policy files it names, on a new branch of the company's
    repository. Do not commit the answers file.
 3. Open a pull request with the summary as its description.

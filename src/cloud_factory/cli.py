@@ -5,10 +5,12 @@ line. Exit status: 0 success, 1 rejected, 2 wrong usage.
 """
 import argparse
 import json
+import os
 import re
 import sys
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from functools import partial
 from importlib import resources
 from pathlib import Path
 
@@ -19,7 +21,7 @@ from .company import effective_company
 from .documents import dump_yaml, load_yaml
 from .errors import SpecError
 from .handoff import build_handoff
-from .interview import company_from_answers
+from .interview import company_from_answers, summary
 from .render import render_account, render_app, render_boundary, render_foundation, to_tf_json
 from .schemas import validate
 
@@ -89,6 +91,16 @@ def _not_json(constant):
     raise ValueError(f"{constant} is not JSON")
 
 
+def _once(path, pairs):
+    """A JSON object's members, refusing a name that appears twice: the last would win."""
+    members = {}
+    for name, value in pairs:
+        if name in members:
+            raise SpecError([f"{path}: {name}: appears twice"])
+        members[name] = value
+    return members
+
+
 def _terraform_outputs(path):
     """The values in a file holding what `terraform output -json` prints.
 
@@ -96,7 +108,8 @@ def _terraform_outputs(path):
     """
     advice = "give the file that `terraform output -json` prints"
     try:
-        doc = json.loads(_read_text(path), parse_constant=_not_json)
+        doc = json.loads(_read_text(path), parse_constant=_not_json,
+                         object_pairs_hook=partial(_once, path))
     except (ValueError, RecursionError) as error:
         raise SpecError([f"{path}: is not valid JSON; {advice}"]) from error
     if not isinstance(doc, dict):
@@ -186,19 +199,34 @@ def _run_interview(args):
         lambda: _questions(args.questions),
         lambda: load_yaml(args.answers),
         lambda: None if args.existing is None else load_yaml(args.existing))
-    return dump_yaml(company_from_answers(questions, answers, existing))
+    spec = company_from_answers(questions, answers, existing)
+    return summary(spec) if args.summary else dump_yaml(spec)
+
+
+def _each_file_once(paths):
+    """`paths` without those that lead to a file already listed, and a problem for each."""
+    seen, kept, problems = set(), [], []
+    for path in paths:
+        try:
+            file = Path(path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            file = path  # reading it reports what is wrong
+        if file in seen:
+            problems.append(f"{path}: is given twice")
+        else:
+            seen.add(file)
+            kept.append(path)
+    return kept, problems
 
 
 def _run_requests(args):
-    paths = [str(path) for path in args.requests]
-    problems = [f"{path}: is given twice" for path in dict.fromkeys(paths)
-                if paths.count(path) > 1]
+    paths, problems = _each_file_once(args.requests)
     company, requests = None, {}
     try:
         company = _company(args.spec)
     except SpecError as error:
         problems += error.problems
-    for path in dict.fromkeys(paths):
+    for path in paths:
         try:
             requests[path] = load_yaml(path)
         except SpecError as error:
@@ -295,6 +323,11 @@ class _Parser(argparse.ArgumentParser):
     def __init__(self, **settings):
         super().__init__(allow_abbrev=False, **settings)
 
+    def print_help(self, file=None):
+        # argparse itself says nothing when the help cannot be written.
+        if not _write(self.format_help().encode("utf-8")):
+            self.exit(1)
+
     def error(self, message):
         super().error(_visible(message))
 
@@ -346,9 +379,12 @@ def _parser():
     added.add_argument("answers")
     added.add_argument("--existing", metavar="SPEC", help="the company spec to change")
     added.add_argument("--questions", metavar="PATH", help="other questions to ask")
+    added.add_argument("--summary", action="store_true",
+                       help="show what the spec changes, for its reviewers, instead of the spec")
     added = command("requests", _run_requests, "check all requests together")
     added.add_argument("spec")
     added.add_argument("requests", nargs="+", metavar="request")
+    today_option(added)
     added = command("foundation", _run_foundation, "write the organization's root")
     added.add_argument("spec")
     catalog_option(added)
@@ -373,14 +409,42 @@ def _parser():
         today_option(added)
     added = command("app", _run_app, "check an app spec and write its root")
     added.add_argument("app", metavar="app-spec")
+    trusted = "from the company's repository, from its protected main branch, never the team's"
     added.add_argument("--published", required=True, metavar="FILE",
-                       help="the handoff from the factory's own repository")
+                       help=f"the handoff {trusted}")
     added.add_argument("--company", required=True, metavar="FILE",
-                       help="the company spec from the factory's own repository")
+                       help=f"the company spec {trusted}")
     catalog_option(added)
     added = command("catalog", _run_catalog, "check a catalog's items")
     added.add_argument("path")
     return parser
+
+
+def _write(data):
+    """Write all of `data` to stdout and flush it. False, with a line on stderr, if it cannot."""
+    try:
+        if sys.stdout is None:  # it was closed before Python started
+            raise OSError("it is closed")
+        sys.stdout.flush()
+        rest = memoryview(data)
+        while rest:  # an unbuffered stream may take only a part, as when a disk fills up
+            rest = rest[sys.stdout.buffer.write(rest):]
+        sys.stdout.buffer.flush()
+        return True
+    except (OSError, ValueError) as error:
+        _report([f"stdout: cannot be written ({getattr(error, 'strerror', None) or error})"])
+    # Python flushes stdout again when it exits, and what is still buffered would fail again.
+    try:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except (AttributeError, OSError, ValueError):
+        pass  # there is no file behind stdout, so there is nothing to silence
+    return False
+
+
+def _report(problems):
+    if sys.stderr is not None:  # print() would fall back to stdout
+        for problem in problems:
+            print(_visible(problem), file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -392,18 +456,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = args.run(args).encode("utf-8")
     except SpecError as error:
-        problems = error.problems
+        _report(error.problems)
     except Exception as error:
         # Bad input must never end in a traceback, also where no check foresaw it.
-        problems = [f"cloud-factory: unexpected error ({type(error).__name__}: {error})"]
+        _report([f"cloud-factory: unexpected error ({type(error).__name__}: {error})"])
     else:
         # Bytes, so that the locale and the platform cannot change what is written.
-        sys.stdout.flush()
-        sys.stdout.buffer.write(result)
-        sys.stdout.buffer.flush()
-        return 0
-    for problem in problems:
-        print(_visible(problem), file=sys.stderr)
+        return 0 if _write(result) else 1
     return 1
 
 

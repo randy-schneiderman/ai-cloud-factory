@@ -56,9 +56,15 @@ The full lists are in [the contracts](docs/contracts.md#first-time-setup) and
 
 ## The commands
 
-The factory needs Python 3.11 or later with PyYAML and jsonschema, and git. Installing the
-package also gives these commands the short name `cloud-factory`; the form below runs them from a
-copy of this repository without installing.
+The factory needs Python 3.11 or later with PyYAML and jsonschema, and git. This installs the
+two packages (installation has not been tested here):
+
+```sh
+python3 -m pip install "PyYAML>=6,<7" "jsonschema>=4.20,<5"
+```
+
+Installing the factory itself as a package, also not tested here, would give these commands the
+short name `cloud-factory`. The form below runs them from a copy of this repository without that.
 
 Every command prints its result on stdout. Problems go to stderr, one per line, and then nothing
 is printed on stdout (a file you redirected to is left empty). The exit status is 0 on success, 1
@@ -90,11 +96,26 @@ python3 -m cloud_factory.cli interview changes.yaml --existing company.yaml > co
 mv company.new.yaml company.yaml
 ```
 
+`--summary` prints what the spec changes, for the people who approve it, instead of the spec.
 `--questions PATH` asks other questions than the factory's own.
 
 ### 2. Check the requests
 
-A team asks for boundaries in a request file, one per app.
+A team asks for boundaries in a request file, one per app, such as `requests/orders.yaml`
+([schema](src/cloud_factory/data/schemas/request.v1.json)):
+
+```yaml
+schema: request/v1
+app: orders
+owner_group: team-orders          # a name from iam.groups in the company spec
+team_repo: acme/orders
+team_repo_ids: { owner: "1234567", repository: "7654321" }   # GitHub's numeric IDs
+cost_center: "1234"
+region: us-east-1
+environments:                     # one boundary each
+  dev: { place: workloads/nonprod }
+  prod: { place: workloads/prod }
+```
 
 ```sh
 python3 -m cloud_factory.cli requests company.yaml requests/orders.yaml
@@ -105,6 +126,16 @@ together, for example that no two make the same boundary ID. `account`, `boundar
 look only at the one request they are given.
 
 ### 3. Build the organization and a boundary
+
+**Without a catalog you have to stop here.** The commands above work today. Every command from
+here on reads approved items from a catalog, and there is no public one yet. To go on, you need:
+
+- a git repository listed in `catalog.sources`, and a checkout of it
+- in it, every item of `catalog.approved` in the effective settings: its
+  `<cloud>/<tier folder>/<name>/item.yaml`, committed and tagged `<cloud>/<name>/v<version>`
+  (see [`item.yaml`](docs/contracts.md#itemyaml)). The factory needs `foundation`, `account` and
+  `boundary`; you can set an example item you do not have to `false`
+- the Terraform of each item beside its `item.yaml`, to apply the roots
 
 Each step writes a Terraform root. A pipeline applies it, then saves what
 `terraform output -json` prints in that root: the next step reads that file.
@@ -137,23 +168,31 @@ sensitive is refused.
 
 - `--catalog NAME=PATH` gives a git checkout of the source `NAME` in `catalog.sources`. Repeat it
   for each source that has approved items.
-- Exceptions to guardrails are judged by today's date in UTC. `account`, `boundary` and `handoff`
-  take `--today YYYY-MM-DD` to set another.
+- Exceptions to guardrails are judged by today's date in UTC. `requests`, `account`, `boundary`
+  and `handoff` take `--today YYYY-MM-DD` to set another.
 - A policy's `file` is read relative to the folder of the company spec and must stay inside it.
 
 ### 4. Check an app and write its root
 
 The team keeps its copy of the handoff beside its app spec, which names it. Here both are in
-`app/`.
+`app/`. The app spec, `app/app.yaml` ([schema](src/cloud_factory/data/schemas/app.v1.json)):
+
+```yaml
+schema: app/v1
+boundary: ./handoff.dev.yaml
+use:
+  - blueprint: aws/data-landing-zone    # an item the handoff offers
+    settings: { name: orders-data }     # the handoff lists the settings an item takes
+```
 
 ```sh
 cp handoffs/handoff.dev.yaml app/handoff.dev.yaml
 python3 -m cloud_factory.cli app app/app.yaml --published handoffs/handoff.dev.yaml --company company.yaml --catalog public=../catalog > app/main.tf.json
 ```
 
-**`--published` and `--company` must come from the factory's own repository, not from the
-team's.** Every decision is taken from them. The team's copy of the handoff is only compared with
-the published one.
+**`--published` and `--company` must come from the company's repository, from its protected main
+branch, never the team's.** Every decision is taken from them. The team's copy of the handoff is
+only compared with the published one.
 
 ### Check a catalog
 

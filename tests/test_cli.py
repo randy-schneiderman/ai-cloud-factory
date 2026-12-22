@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import date, datetime, timezone
@@ -10,6 +11,8 @@ import pytest
 from cloud_factory import cli
 from cloud_factory.cli import main
 from cloud_factory.documents import dump_yaml, load_yaml, parse_yaml
+from cloud_factory.interview import summary
+from cloud_factory.schemas import validate
 
 REPO = Path(__file__).parent.parent
 SAMPLES = Path(__file__).parent / "samples"
@@ -466,3 +469,95 @@ def test_interview_takes_other_questions(ok, fail, tmp_path):
 def test_catalog(aws, ok, fail, tmp_path):
     assert ok("catalog", aws.catalog[1].partition("=")[2]) == "ok\n"
     assert "no catalog items" in fail("catalog", tmp_path / "gone")[0]
+
+
+# ---- the README ----
+
+def test_the_readme_examples_are_valid_specs():
+    text = (REPO / "README.md").read_text(encoding="utf-8")
+    examples = [parse_yaml(block) for block in re.findall(r"```yaml\n(.*?)```", text, re.S)]
+    assert [doc["schema"] for doc in examples] == ["request/v1", "app/v1"]
+    for doc in examples:
+        validate(doc, doc["schema"].partition("/")[0])
+    for kind in ("request", "app"):
+        assert f"](src/cloud_factory/data/schemas/{kind}.v1.json)" in text
+
+
+def test_the_published_files_are_the_companys(run, capsys):
+    wanted = "the company's repository, from its protected main branch, never the team's"
+    assert main(["app", "--help"]) == 0
+    assert " ".join(capsys.readouterr().out.split()).count(wanted) == 2
+    text = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    assert wanted in text and "factory's own repository" not in text
+
+
+# ---- writing the result ----
+
+def closed_pipe():
+    read, write_end = os.pipe()
+    os.close(read)
+    return write_end
+
+
+@pytest.mark.parametrize("unbuffered", ["", "1"])
+@pytest.mark.parametrize("target", ["full", "pipe", "closed"])
+@pytest.mark.parametrize("argv", [
+    ("interview", str(SAMPLES / "answers" / "aws-new.yaml")), ("--help",)])
+def test_stdout_that_cannot_be_written(argv, target, unbuffered, tmp_path):
+    if target == "full" and not os.path.exists("/dev/full"):
+        pytest.skip("needs /dev/full")
+    env = {**os.environ, "PYTHONPATH": str(REPO / "src"), "PYTHONUNBUFFERED": unbuffered}
+    settings = {}
+    if target == "closed":
+        settings["preexec_fn"] = lambda: os.close(1)
+    else:
+        settings["stdout"] = (os.open("/dev/full", os.O_WRONLY) if target == "full"
+                              else closed_pipe())
+    try:
+        done = subprocess.run([sys.executable, "-m", "cloud_factory.cli", *argv], env=env,
+                              cwd=tmp_path, stderr=subprocess.PIPE, text=True, **settings)
+    finally:
+        if "stdout" in settings:
+            os.close(settings["stdout"])
+    lines = done.stderr.splitlines()
+    assert done.returncode == 1, done.stderr
+    assert len(lines) == 1 and lines[0].startswith("stdout: cannot be written"), done.stderr
+
+
+# ---- repeated keys, repeated files, --today and the summary ----
+
+@pytest.mark.parametrize("text, name", [
+    ('{"place_ids": {"value": {}, "sensitive": true, "sensitive": false}}', "sensitive"),
+    ('{"place_ids": {"value": {"platform": "a", "platform": "b"}, "sensitive": false}}',
+     "platform"),
+    ('{"place_ids": 1, "place_ids": 2}', "place_ids")])
+def test_repeated_key_in_terraform_output(text, name, aws, fail):
+    places = write(aws.root / "bad.json", text)
+    assert fail(*aws.command("account", places=places)) == [f"{places}: {name}: appears twice"]
+
+
+@pytest.mark.parametrize("again", ["./orders.yaml", "sub/../orders.yaml", "link.yaml"])
+def test_one_request_file_under_two_names(again, aws, fail, monkeypatch):
+    (aws.root / "sub").mkdir()
+    (aws.root / "link.yaml").symlink_to(aws.request)
+    monkeypatch.chdir(aws.root)
+    assert fail("requests", "company.yaml", "orders.yaml", again) == [
+        f"{again}: is given twice"]
+
+
+def test_requests_takes_today(aws, ok, fail):
+    spec = load_yaml(aws.spec)
+    spec["exceptions"] = [{"guardrail": "allowed_regions", "value": ["eu-west-1"],
+                           "reason": "test", "boundaries": ["acme-orders-dev"],
+                           "expires": "2026-12-31"}]
+    write(aws.spec, spec)
+    argv = ("requests", aws.spec, aws.request, "--today")
+    assert "not an allowed region" in fail(*argv, "2026-12-31")[0]
+    assert "acme-orders-dev" in ok(*argv, "2027-01-01")
+
+
+def test_interview_summary(aws, ok, fail, tmp_path):
+    answers = write(tmp_path / "answers.yaml", {"discuss": "#cloud"})
+    spec = parse_yaml(ok("interview", answers, "--existing", aws.spec))
+    assert ok("interview", answers, "--existing", aws.spec, "--summary") == summary(spec)
+    assert fail("interview", answers, "--summary")
