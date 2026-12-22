@@ -34,7 +34,7 @@ def test_item_carries_everything_it_declares(catalog_repo):
                          outputs=["url"], settings=settings())
     assert load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0") == CatalogItem(
         item="aws/api-postgres", tier="solution", version="1.0.0", path=API, fits="a thing",
-        source_url=URL, needs_network=True, uses=("aws/postgres@2.0.0",), outputs=("url",),
+        source_url=URL, needs_network=True, outputs=("url",),
         settings=settings(), locked={})
 
 

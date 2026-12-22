@@ -10,11 +10,10 @@ from dataclasses import dataclass
 from .catalog import CatalogItem
 from .errors import SpecError
 from .handoff import is_offered
-from .schemas import validate, value_problems
+from .schemas import ITEM_NAME, validate, value_problems
 
 # The word in an app spec that names an item, which is also that item's tier.
 _TIER_WORDS = ("blueprint", "solution")
-_ITEM = re.compile(r"(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?")
 _NAME = re.compile(r"[a-z][a-z0-9_]*")
 # `<use name>.<output>`. Looser than _NAME, so that a misspelled name is reported as one.
 _REFERENCE = re.compile(r"[^.\s]+\.[^.\s]+")
@@ -73,7 +72,7 @@ def _name_of(given, item):
     """The given name, or the item's name with hyphens as underscores."""
     if given is not None:
         return given if isinstance(given, str) and given else None
-    if isinstance(item, str) and _ITEM.fullmatch(item):
+    if isinstance(item, str) and ITEM_NAME.fullmatch(item):
         return item.partition("/")[2].replace("-", "_")
     return None
 
@@ -114,7 +113,7 @@ def _read_entry(index, raw, published, approved):
                         "lower-case letters, digits and underscores")
     settings = raw.get("settings")
     entry.settings = settings if isinstance(settings, dict) else {}
-    if not (isinstance(name, str) and _ITEM.fullmatch(name)):
+    if not (isinstance(name, str) and ITEM_NAME.fullmatch(name)):
         return entry, problems  # the schema has already said what is wrong
     entry.word = words[0]
     where = f"{entry.path}.{entry.word}"

@@ -75,12 +75,6 @@ def test_boundary_fields_match_the_document(cloud, name, render_kind):
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)
-@pytest.mark.parametrize("name", FACTORY_ITEMS)
-def test_rendered_outputs_match_the_document(cloud, name, render_kind):
-    assert set(render_kind(cloud, name)["output"]) == names(cell(name, 2))
-
-
-@pytest.mark.parametrize("cloud", CLOUDS)
 def test_app_modules_take_the_documented_context(cloud, render_cloud, documented_inputs):
     module = render_cloud(cloud)["module"]["api_postgres"]
     assert set(module) - {"source"} == documented_inputs("context") == {"context"}
@@ -118,8 +112,9 @@ def test_input_table_rows_are_the_rendered_inputs(cloud, name, render_kind):
 
 @pytest.mark.parametrize("cloud", CLOUDS)
 @pytest.mark.parametrize("name", FACTORY_ITEMS)
-def test_output_table_rows_are_the_rendered_outputs(cloud, name, render_kind):
-    assert set(first_column(f"`{name}` outputs")) == set(render_kind(cloud, name)["output"])
+def test_both_output_tables_are_the_rendered_outputs(cloud, name, render_kind):
+    rendered = set(render_kind(cloud, name)["output"])
+    assert names(cell(name, 2)) == set(first_column(f"`{name}` outputs")) == rendered
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)

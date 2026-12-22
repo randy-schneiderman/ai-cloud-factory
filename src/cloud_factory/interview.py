@@ -6,8 +6,8 @@ from . import __version__
 from .company import combine, effective_company, load_defaults
 from .errors import SpecError
 from .render import state_problems
+from .schemas import CLOUDS
 
-_CLOUDS = ("azure", "aws", "gcp")
 _ABSENT = object()
 
 
@@ -68,7 +68,7 @@ def _apply(existing, given, defaults):
 
 def _cloud_of(spec):
     cloud = spec.get("cloud")
-    return cloud if cloud in _CLOUDS else None
+    return cloud if cloud in CLOUDS else None
 
 
 def _defaults_for(spec):

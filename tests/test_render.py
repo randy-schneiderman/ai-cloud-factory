@@ -300,7 +300,7 @@ def test_account_result_must_be_usable(account, path, company, boundaries, appro
 def _item(name):
     return CatalogItem(
         item=f"azure/{name}", tier="solution", version="1.0.0", path=f"azure/solutions/{name}",
-        fits=name, source_url="https://example.com/catalog.git", needs_network=False, uses=(),
+        fits=name, source_url="https://example.com/catalog.git", needs_network=False,
         outputs=(), settings={}, locked={})
 
 

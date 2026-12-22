@@ -14,6 +14,9 @@ _FILES = {
     "company": "company", "effective": "company", "request": "request",
     "handoff": "handoff", "app": "app", "catalog-item": "catalog-item",
 }
+CLOUDS = ("azure", "aws", "gcp")
+# The name of a catalog item. Match it in full.
+ITEM_NAME = re.compile(rf"({'|'.join(CLOUDS)})/[a-z]([a-z0-9-]*[a-z0-9])?")
 _COMPANY_FILE_REQUIRES = ["schema", "factory_version", "company", "cloud"]
 
 
@@ -54,10 +57,15 @@ def _company_file_schema(schema):
     return relaxed
 
 
+def load_schema(name: str) -> dict:
+    """The published schema `name`, such as company."""
+    file = resources.files(__package__).joinpath(f"data/schemas/{name}.v1.json")
+    return json.loads(file.read_text(encoding="utf-8"))
+
+
 @lru_cache(maxsize=None)
 def _validator(kind):
-    name = f"data/schemas/{_FILES[kind]}.v1.json"
-    schema = json.loads(resources.files(__package__).joinpath(name).read_text(encoding="utf-8"))
+    schema = load_schema(_FILES[kind])
     if kind == "company":
         schema = _company_file_schema(schema)
     return _Validator(schema, format_checker=FormatChecker(["date"]))

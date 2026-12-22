@@ -10,13 +10,12 @@ from jsonschema import Draft202012Validator
 from . import __version__
 from .documents import parse_yaml
 from .errors import SpecError
-from .schemas import validate
+from .schemas import CLOUDS, load_schema, validate
 
-_CLOUDS = ("azure", "aws", "gcp")
 # What a naming.resource pattern may be filled with. {resource} must be one of them.
 _RESOURCE_PLACEHOLDERS = ("org", "app", "env", "resource")
 # Items the factory itself runs, so a company cannot un-approve them.
-_FACTORY_ITEMS = ("foundation", "account", "boundary")
+FACTORY_ITEMS = ("foundation", "account", "boundary")
 _EXAMPLE_ITEMS = ("api-postgres", "vm-backup", "kubernetes-service", "data-landing-zone",
                   "private-ai-docs")
 # Tags are written as labels on gcp, which allows less than the other clouds.
@@ -25,18 +24,15 @@ _LABEL_VALUE = re.compile(r"[a-z0-9_-]{0,63}")
 _LABEL_ADVICE = "use only lower-case letters, digits, hyphens and underscores, at most 63"
 
 
-def _data_text(name):
-    return resources.files(__package__).joinpath("data", name).read_text(encoding="utf-8")
-
-
 def load_defaults(cloud: str) -> dict:
     """The settings a company on `cloud` gets unless its own file says otherwise."""
-    if cloud not in _CLOUDS:
+    if cloud not in CLOUDS:
         raise ValueError(f"unknown cloud: {cloud}")
-    defaults = parse_yaml(_data_text("defaults.yaml"))
+    file = resources.files(__package__).joinpath("data", "defaults.yaml")
+    defaults = parse_yaml(file.read_text(encoding="utf-8"))
     defaults["catalog"] = {"approved": {
         f"{cloud}/{name}": {"source": "public", "version": __version__}
-        for name in _FACTORY_ITEMS + _EXAMPLE_ITEMS}}
+        for name in FACTORY_ITEMS + _EXAMPLE_ITEMS}}
     return defaults
 
 
@@ -64,7 +60,7 @@ def _null_problems(node, path=""):
 
 def _remove_unapproved(approved, overrides, default_items):
     """Drop items the company set to `false`; report the ones that cannot be dropped."""
-    factory_items = {f"{overrides['cloud']}/{name}" for name in _FACTORY_ITEMS}
+    factory_items = {f"{overrides['cloud']}/{name}" for name in FACTORY_ITEMS}
     problems = []
     for item, value in _map(_map(overrides.get("catalog")).get("approved")).items():
         if value is not False:
@@ -113,8 +109,7 @@ def _is_value(value):
 
 def _exception_problems(exceptions):
     """Each exception's value must be one its guardrail could be set to."""
-    schema = json.loads(_data_text("schemas/company.v1.json"))
-    guardrails = schema["properties"]["guardrails"]["properties"]
+    guardrails = load_schema("company")["properties"]["guardrails"]["properties"]
     problems = []
     for index, exception in _entries(exceptions):
         name, value = exception.get("guardrail"), exception.get("value")
@@ -164,7 +159,7 @@ def _approval_problems(catalog, company_cloud):
     problems = []
     for item, approval in _map(catalog.get("approved")).items():
         cloud = item.split("/")[0]
-        if company_cloud in _CLOUDS and cloud in _CLOUDS and cloud != company_cloud:
+        if company_cloud in CLOUDS and cloud in CLOUDS and cloud != company_cloud:
             problems.append(f"catalog.approved.{item}: is a {cloud} item, "
                             f"but the company's cloud is {company_cloud}")
         source = _map(approval).get("source")
@@ -217,7 +212,7 @@ def _account_email_problems(company):
     cloud = company.get("cloud")
     if pattern is None:
         return ["org.account_email: is required on aws"] if cloud == "aws" else []
-    if cloud in _CLOUDS and cloud != "aws":
+    if cloud in CLOUDS and cloud != "aws":
         return ["org.account_email: is only for aws; remove it"]
     if not isinstance(pattern, str):
         return []
@@ -297,7 +292,7 @@ def effective_company(overrides: dict) -> dict:
         problems = []
     except SpecError as error:
         # Without a cloud there are no defaults to check the rest against.
-        if not (isinstance(overrides, dict) and overrides.get("cloud") in _CLOUDS):
+        if not (isinstance(overrides, dict) and overrides.get("cloud") in CLOUDS):
             raise
         problems = error.problems
     later = _null_problems(overrides)
@@ -319,12 +314,6 @@ def effective_company(overrides: dict) -> dict:
     return company
 
 
-def unexpired_exceptions(company: dict, today: date) -> list[dict]:
-    """The exceptions still in force, in the company's order. The expiry day still counts."""
-    return [exception for exception in company.get("exceptions", [])
-            if today <= date.fromisoformat(exception["expires"])]
-
-
 def guardrails_for(company: dict, boundary_id: str, today: date) -> dict:
     """The guardrails of one boundary, with its unexpired exceptions applied.
 
@@ -332,7 +321,8 @@ def guardrails_for(company: dict, boundary_id: str, today: date) -> dict:
     guardrail, the one listed later wins.
     """
     guardrails = copy.deepcopy(company["guardrails"])
-    for exception in unexpired_exceptions(company, today):
-        if boundary_id in exception["boundaries"]:
+    for exception in company.get("exceptions", []):
+        if (boundary_id in exception["boundaries"]
+                and today <= date.fromisoformat(exception["expires"])):
             guardrails[exception["guardrail"]] = copy.deepcopy(exception["value"])
     return guardrails

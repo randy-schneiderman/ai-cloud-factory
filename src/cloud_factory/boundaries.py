@@ -158,26 +158,13 @@ def _expand(company, request, check_ids, today):
     return boundaries, list(dict.fromkeys(problems))
 
 
-def _clash_problems(sources):
-    """`sources` maps each boundary ID to the (file, environment) pairs that make it."""
+def _repeat_problems(sources, what, need):
+    """`sources` maps each ID to the (file, environment) pairs that give it as their `what`."""
     problems = []
-    for boundary_id, found in sources.items():
+    for shared_id, found in sources.items():
         if len(found) > 1:
             where = " and ".join(f"{file}environments.{env}" for file, env in found)
-            problems.append(f"{boundary_id}: is the boundary ID of {where}; "
-                            "each boundary needs its own")
-    return problems
-
-
-def _reuse_problems(sources):
-    """`sources` maps each existing subscription ID to the (file, environment) pairs that
-    give it."""
-    problems = []
-    for existing_id, found in sources.items():
-        if len(found) > 1:
-            where = " and ".join(f"{file}environments.{env}" for file, env in found)
-            problems.append(f"{existing_id}: is the existing_id of {where}; "
-                            "each boundary needs its own subscription")
+            problems.append(f"{shared_id}: is the {what} of {where}; each boundary needs {need}")
     return problems
 
 
@@ -204,7 +191,8 @@ def _check(company, requests, today):
             if b.existing_id is not None:
                 # Subscription IDs are the same ID however their letters are written.
                 subscriptions.setdefault(b.existing_id.lower(), []).append((prefix, b.env))
-    problems += _clash_problems(sources) + _reuse_problems(subscriptions)
+    problems += (_repeat_problems(sources, "boundary ID", "its own")
+                 + _repeat_problems(subscriptions, "existing_id", "its own subscription"))
     if problems:
         raise SpecError(problems)
     return boundaries

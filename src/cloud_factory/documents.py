@@ -99,14 +99,19 @@ def parse_yaml(text: str) -> dict:
         raise SpecError([f"spec: not valid YAML ({type(error).__name__}: {error})"]) from error
 
 
-def load_yaml(path: Path) -> dict:
-    """Read a YAML file. Problems start with the file's name."""
+def read_text(path: Path) -> str:
+    """Read a text file. Problems start with the file's name."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        return Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
         raise SpecError([f"{path}: is not a UTF-8 text file"]) from error
     except OSError as error:
         raise SpecError([f"{path}: cannot be read ({error.strerror})"]) from error
+
+
+def load_yaml(path: Path) -> dict:
+    """Read a YAML file. Problems start with the file's name."""
+    text = read_text(path)
     try:
         return parse_yaml(text)
     except SpecError as error:

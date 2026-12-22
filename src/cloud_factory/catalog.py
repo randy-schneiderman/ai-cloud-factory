@@ -8,17 +8,16 @@ from pathlib import Path
 
 from .documents import load_yaml, parse_yaml
 from .errors import SpecError
-from .schemas import validate, value_problems
+from .schemas import CLOUDS, ITEM_NAME, validate, value_problems
 
-_CLOUDS = ("azure", "aws", "gcp")
 # Folder -> tier, lowest tier first. An item may only use items of an earlier tier.
 _TIER_FOLDERS = {"modules": "module", "solutions": "solution", "blueprints": "blueprint"}
 _TIERS = list(_TIER_FOLDERS.values())
 # Terraform already gives these a meaning inside a module block, or the factory fills them in.
 _RESERVED_SETTINGS = ("source", "version", "providers", "count", "for_each", "depends_on",
                       "context")
-# Matched in full, so neither can be read by git as an option or lead out of the item's folder.
-_ITEM = re.compile(r"(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?")
+# Matched in full, like ITEM_NAME, so neither can be read by git as an option or lead out of the
+# item's folder.
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 # Setting and output names are written into Terraform as argument and attribute names.
 _TERRAFORM_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -65,7 +64,6 @@ class CatalogItem:
     fits: str
     source_url: str
     needs_network: bool
-    uses: tuple[str, ...]
     outputs: tuple[str, ...]
     settings: dict
     locked: dict
@@ -225,7 +223,7 @@ def _git(clone, *args):
 
 def load_item(clone: Path, source_url: str, item: str, version: str) -> CatalogItem:
     """Read `item` as it was tagged for `version`, never the working copy."""
-    if not (isinstance(item, str) and _ITEM.fullmatch(item)):
+    if not (isinstance(item, str) and ITEM_NAME.fullmatch(item)):
         raise SpecError([f"{item!r}: is not an item name such as aws/api-postgres"])
     if not (isinstance(version, str) and _VERSION.fullmatch(version)):
         raise SpecError([f"{item}: {version!r} is not a version such as 1.2.0"])
@@ -261,7 +259,7 @@ def load_item(clone: Path, source_url: str, item: str, version: str) -> CatalogI
     return CatalogItem(
         item=item, tier=doc["tier"], version=version, path=found[0].removesuffix("/item.yaml"),
         fits=doc["fits"], source_url=source_url, needs_network=doc["needs_network"],
-        uses=tuple(doc["uses"]), outputs=tuple(doc["outputs"]), settings=doc["settings"],
+        outputs=tuple(doc["outputs"]), settings=doc["settings"],
         locked={})
 
 
@@ -314,8 +312,8 @@ def check_catalog(root: Path) -> None:
     for file in files:
         where = file.relative_to(root).as_posix()
         parts = where.split("/")
-        if len(parts) != 4 or parts[0] not in _CLOUDS or parts[1] not in _TIER_FOLDERS:
-            problems.append(f"{where}: must be at <{'|'.join(_CLOUDS)}>/"
+        if len(parts) != 4 or parts[0] not in CLOUDS or parts[1] not in _TIER_FOLDERS:
+            problems.append(f"{where}: must be at <{'|'.join(CLOUDS)}>/"
                             f"<{'|'.join(_TIER_FOLDERS)}>/<name>/item.yaml")
             continue
         cloud, folder, name, _ = parts

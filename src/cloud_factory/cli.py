@@ -18,7 +18,7 @@ from .apps import check_app
 from .boundaries import check_requests
 from .catalog import approved_items, check_catalog
 from .company import effective_company
-from .documents import dump_yaml, load_yaml
+from .documents import dump_yaml, load_yaml, read_text
 from .errors import SpecError
 from .handoff import build_handoff
 from .interview import company_from_answers, summary
@@ -55,15 +55,6 @@ def _gather(*steps):
     if problems:
         raise SpecError(problems)
     return results
-
-
-def _read_text(path):
-    try:
-        return Path(path).read_text(encoding="utf-8")
-    except UnicodeDecodeError as error:
-        raise SpecError([f"{path}: is not a UTF-8 text file"]) from error
-    except OSError as error:
-        raise SpecError([f"{path}: cannot be read ({error.strerror})"]) from error
 
 
 def _file_beside(spec_path, name, where):
@@ -108,7 +99,7 @@ def _terraform_outputs(path):
     """
     advice = "give the file that `terraform output -json` prints"
     try:
-        doc = json.loads(_read_text(path), parse_constant=_not_json,
+        doc = json.loads(read_text(path), parse_constant=_not_json,
                          object_pairs_hook=partial(_once, path))
     except (ValueError, RecursionError) as error:
         raise SpecError([f"{path}: is not valid JSON; {advice}"]) from error
@@ -247,7 +238,7 @@ def _run_foundation(args):
 
     def document(index, policy):
         where = f"{args.spec}: policies[{index}].file"
-        return _read_text(_file_beside(args.spec, policy["file"], where))
+        return read_text(_file_beside(args.spec, policy["file"], where))
 
     approved, *texts = _gather(
         lambda: _catalog(company, args.catalog),

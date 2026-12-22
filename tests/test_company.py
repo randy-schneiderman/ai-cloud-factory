@@ -48,13 +48,6 @@ def test_defaults_of_an_unknown_cloud_is_a_programming_error():
         load_defaults("oracle")
 
 
-def test_company_fixture(company):
-    assert (company["company"], company["cloud"]) == ("acme", "aws")
-    assert company["guardrails"]["allowed_regions"] == ["us-east-1"]
-    assert {"workloads/nonprod", "workloads/prod"} <= set(company["hierarchy"])
-    assert company["naming"]["boundary"] == "{org}-{app}-{env}"
-
-
 @pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
 def test_every_cloud_gives_a_valid_company(make_company, cloud):
     result = make_company(cloud)

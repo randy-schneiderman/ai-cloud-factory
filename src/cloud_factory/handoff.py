@@ -7,7 +7,7 @@ from fnmatch import fnmatchcase
 from .boundaries import (Boundary, account_id_problems, boundary_tags, network_of,
                          state_bucket_name)
 from .catalog import CatalogItem
-from .company import _FACTORY_ITEMS, guardrails_for
+from .company import FACTORY_ITEMS, guardrails_for
 from .errors import SpecError
 from .schemas import validate
 
@@ -87,7 +87,7 @@ def _naming_pattern(company, boundary):
 def is_offered(item: CatalogItem, cloud: str) -> bool:
     """Whether teams may use an approved item. Modules and the factory's own items are not."""
     return item.tier != "module" and item.item not in {f"{cloud}/{name}"
-                                                       for name in _FACTORY_ITEMS}
+                                                       for name in FACTORY_ITEMS}
 
 
 def _offered(boundary, approved):

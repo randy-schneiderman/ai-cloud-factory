@@ -171,8 +171,8 @@ def catalog_repo(tmp_path):
 
 def _catalog_item(name, tier, settings, cloud="aws", **fields):
     """An approved item. `settings` are the properties of its settings schema."""
-    values = {"version": "1.0.0", "fits": f"A {name}", "needs_network": False, "uses": (),
-              "outputs": (), "locked": {}}
+    values = {"version": "1.0.0", "fits": f"A {name}", "needs_network": False, "outputs": (),
+              "locked": {}}
     values.update(fields)
     return CatalogItem(
         item=f"{cloud}/{name}", tier=tier, path=f"{cloud}/{tier}s/{name}",
