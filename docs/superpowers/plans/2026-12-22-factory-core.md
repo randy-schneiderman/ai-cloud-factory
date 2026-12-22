@@ -15,7 +15,7 @@
 | Plan | Delivers | Can start |
 |---|---|---|
 | **1. Factory core (this plan)** | Schemas, checks, handoff, rendering, interview | now |
-| 2a / 2b / 2c. Azure, AWS, GCP | Per cloud: `foundation` and `boundary`, five examples, org detection, simulated-provider tests | after plan 1, **in parallel** |
+| 2a / 2b / 2c. Azure, AWS, GCP | Per cloud: `foundation`, `account` and `boundary`, five examples, org detection, simulated-provider tests | after plan 1, **in parallel** |
 | 3. Pipelines and agent acceptance | GitHub Actions workflows, agent guide, milestone 1 acceptance run | after 2a–2c |
 | 4. Live proof | Milestone 2, per cloud | when test orgs exist |
 
@@ -48,7 +48,7 @@ Plans 2a–2c are written once Task 8 of this plan is merged, so they are writte
 ```
 cloud-factory/
   LICENSE  README.md  pyproject.toml
-  docs/contracts.md                    what foundation, boundary and catalog items must accept and return
+  docs/contracts.md                    what foundation, account, boundary and catalog items must accept and return
   src/cloud_factory/
     errors.py       SpecError
     documents.py    safe YAML in and out
@@ -81,7 +81,7 @@ cloud-factory/
   - `load_yaml(path: Path) -> dict`, `parse_yaml(text: str) -> dict`, `dump_yaml(doc: dict) -> str` (keeps key order)
   - `validate(doc: dict, kind: str) -> None`, kind one of `company`, `request`, `handoff`, `app`, `catalog-item`
 
-- [ ] **Step 1: Start the repo.** `git init` in `cloud-factory/`. Package `cloud_factory`, src layout, version `0.1.0`, dependencies `PyYAML>=6,<7` and `jsonschema>=4.20,<5`, dev extra `pytest`, console script `cloud-factory = cloud_factory.cli:main`, `data/**` included as package data, and pytest `pythonpath = ["src"]` so tests run without installing the package. Commit the existing `docs/`.
+- [ ] **Step 1: Set up the package.** The repo and branch already exist. Package `cloud_factory`, src layout, version `0.1.0`, dependencies `PyYAML>=6,<7` and `jsonschema>=4.20,<5`, dev extra `pytest`, console script `cloud-factory = cloud_factory.cli:main`, `data/**` included as package data, and pytest `pythonpath = ["src"]` so tests run without installing the package.
 
 - [ ] **Step 2: Write the failing document tests**
 
@@ -109,7 +109,7 @@ def test_python_tags_rejected():
 
 - [ ] **Step 6: Write the five schemas.** Draft 2020-12, `additionalProperties: false` on every object with fixed keys. Each has a constant `schema` field: `company/v1`, `request/v1`, `handoff/v1`, `app/v1`, `catalog-item/v1`. `*` means required.
 
-**company** (validated twice: the company's file with only `schema`, `factory_version`, `company`, `cloud` required; then the effective result, using the `$defs/effective` entry, with all `*` fields required)
+**company** (validated twice: first the company's file, kind `company`, where only `schema`, `factory_version`, `company`, `cloud` are required and maps may be partly filled, though entries inside lists keep their own `*` fields; then the combined result, kind `effective`, with all `*` fields required)
 
 | Field | Shape |
 |---|---|
@@ -127,10 +127,10 @@ def test_python_tags_rejected():
 | `naming`* | `boundary`*, `resource`* patterns |
 | `tags` | map of text to text |
 | `networks` | list of `{name*, env*, region*, id*, subnets*: [text]}` |
-| `catalog`* | `sources`*: list of `{name*, url*}`; `approved`*: map of item to `{source*, version*, locked: map}` |
+| `catalog`* | `sources`*: list of `{name*, url*}`; `approved`*: map of item to `{source*, version*, locked: map}`. In the company's file only, an item may be `false`, meaning not approved |
 | `platform_team`* | `discuss`*, `work_items`*: `{system*, project*, template*}` |
 
-**request:** `app`* `^[a-z][a-z0-9-]*[a-z0-9]$`, `owner_group`*, `team_repo`* `owner/name`, `cost_center`* text, `region`*, `environments`* map of env to `{place*, network, region}`.
+**request:** `app`* `^[a-z]([a-z0-9-]*[a-z0-9])?$`, `owner_group`*, `team_repo`* `owner/name`, `cost_center`* text, `region`*, `environments`* map of env (same pattern as `app`) to `{place*, network, region}`.
 
 **handoff:** as the spec's section 6.4 sample, with `boundary.cloud_id`* added; `state` = `{bucket*, prefix*}` plus optional `region`, `storage_account`, `resource_group`; `identity` = `{deploy_as*, auth*: oidc}` plus optional `tenant_id`; `network` an object or `null`; each guardrail as `{value, enforced_by: cloud | pipeline}`; catalog entries `{item*, tier*, version*, fits*, needs_network*, locked*, settings_schema*}` with `settings_schema` the schema itself, so an agent needs no second download.
 
@@ -210,7 +210,7 @@ tags: {}
 networks: []
 ```
 
-`allowed_regions` has no default on purpose: the company must choose. `load_defaults` adds `<cloud>/foundation`, `<cloud>/boundary` and the five example items to `catalog.approved`, all at `0.1.0` from source `public` (the company must define that source, with the URL of its own catalog mirror): `api-postgres`, `vm-backup`, `kubernetes-service`, `data-landing-zone`, `private-ai-docs`.
+`allowed_regions` has no default on purpose: the company must choose. `load_defaults` adds `<cloud>/foundation`, `<cloud>/account`, `<cloud>/boundary` and the five example items to `catalog.approved`, all at `0.1.0` from source `public` (the company must define that source, with the URL of its own catalog mirror): `api-postgres`, `vm-backup`, `kubernetes-service`, `data-landing-zone`, `private-ai-docs`.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -238,6 +238,15 @@ def test_exception_lasts_through_its_expiry_day(company, today, expected):
     assert guardrails_for(company, "acme-orders-dev", date.fromisoformat(today))["public_ip"] == expected
 
 def test_exception_only_affects_named_boundary(company): ...   # same exception; acme-orders-prod stays "denied"
+
+def test_item_can_be_unapproved(company_doc):
+    company_doc.setdefault("catalog", {}).setdefault("approved", {})["aws/vm-backup"] = False
+    assert "aws/vm-backup" not in effective_company(company_doc)["catalog"]["approved"]
+
+@pytest.mark.parametrize("name", ["foundation", "account", "boundary"])
+def test_factory_items_cannot_be_unapproved(company_doc, name): ...   # False -> SpecError naming the item
+
+def test_impossible_expiry_date_rejected(company_doc): ...            # expires "2027-13-45" -> SpecError "expires"
 
 def test_unknown_places_and_sources_reported(company_doc):
     company_doc["policies"] = [{"name": "p", "place": "nowhere", "file": "p.json"}]
@@ -352,8 +361,9 @@ def test_reserved_setting_names_rejected(name, catalog_repo): ...    # SpecError
 
 **Interfaces:**
 - Consumes: `Boundary`, `boundary_tags`, `guardrails_for`, `CatalogItem`
-- Produces: `build_handoff(company: dict, boundary: Boundary, outputs: dict, approved: dict[str, CatalogItem], today: date) -> dict`
-- `outputs` is the `boundary` solution's result: `{"cloud_id": str, "state": {...}, "deploy_identity": {...}, "enforced_by": {guardrail: "cloud" | "pipeline"}}`
+- Produces: `build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dict, approved: dict[str, CatalogItem], today: date) -> dict`
+- `account` is the `account` solution's result: `{"cloud_id": str, "admin_role": str | None}`
+- `outputs` is the `boundary` solution's result: `{"state": {...}, "deploy_identity": {...}, "enforced_by": {guardrail: "cloud" | "pipeline"}}`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -369,7 +379,7 @@ def test_blueprints_listed_before_solutions(handoff):
 
 def test_factory_internals_not_offered(handoff):
     names = {i["item"] for i in handoff["catalog"]}
-    assert not names & {"aws/foundation", "aws/boundary"}
+    assert not names & {"aws/foundation", "aws/account", "aws/boundary"}
     assert all(i["tier"] != "module" for i in handoff["catalog"])
 
 @pytest.mark.parametrize("group,pattern,expected", [
@@ -437,16 +447,19 @@ def test_item_used_twice_needs_names(check): ...           # same item twice, no
 **Interfaces:**
 - Consumes: `Boundary`, `Use`, `CatalogItem`, `guardrails_for`, `boundary_tags`, `state_bucket_name`
 - Produces (each returns a dict in Terraform JSON form):
-  - `render_foundation(company: dict, approved: dict[str, CatalogItem]) -> dict`
-  - `render_boundary(company: dict, boundary: Boundary, place_ids: dict[str, str], approved: dict[str, CatalogItem], today: date) -> dict`
+  - `render_foundation(company: dict, approved: dict[str, CatalogItem], today: date) -> dict`
+  - `render_account(company: dict, boundary: Boundary, place_ids: dict[str, str], approved: dict[str, CatalogItem], today: date) -> dict`
+  - `render_boundary(company: dict, boundary: Boundary, account: dict, approved: dict[str, CatalogItem], today: date) -> dict`
   - `render_app(handoff: dict, uses: list[Use]) -> dict`
   - `to_tf_json(doc: dict) -> str` (sorted keys, two-space indent, trailing newline)
+
+- **Why two roots per boundary:** Terraform must sign in to an account before it can fill it, and cannot do that in the run that creates it. `account` creates an empty subscription, account or project. `boundary` then fills it. A company that can't create Azure subscriptions automatically skips `account` and supplies the ID.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 def test_only_allowed_blocks(all_rendered):
-    for doc in all_rendered:                      # foundation, boundary and app, for each cloud
+    for doc in all_rendered:                      # foundation, account, boundary and app, for each cloud
         assert set(doc) <= {"terraform", "provider", "module", "output"}
 
 def test_source_is_pinned(app_tf):
@@ -475,6 +488,14 @@ def test_provider_is_fixed_to_the_boundary(render_cloud):
     assert render_cloud("azure")["provider"]["azurerm"]["subscription_id"] == "sub-1"
     assert render_cloud("gcp")["provider"]["google"]["project"] == "acme-orders-dev"
 
+def test_boundary_root_signs_in_to_the_new_account(render_kind):
+    aws = render_kind("aws", "boundary")["provider"]["aws"]
+    assert aws["allowed_account_ids"] == ["111122223333"]
+    assert aws["assume_role"]["role_arn"] == "arn:aws:iam::111122223333:role/FactoryAdmin"
+
+def test_expired_exceptions_not_sent_to_foundation(company, approved): ...
+    # one expired, one current -> module.foundation.exceptions holds only the current one
+
 def test_boundary_state_is_separate_and_never_the_teams(company, boundaries): ...
     # two boundaries -> different state paths, both in company["factory_state"]["bucket"]
 
@@ -483,7 +504,7 @@ def test_output_is_stable(render_with):
 ```
 
 - [ ] **Step 2: Run** `pytest tests/test_render.py -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Escape every text value and map key from a spec, at any depth; only references this code creates stay unescaped. State paths: `foundation`, `boundaries/<id>`, and the handoff's `state.prefix` for apps. Module inputs follow Task 8's contract. `render_boundary` and `render_foundation` re-export every contract output.
+- [ ] **Step 3: Implement.** Escape every text value and map key from a spec, at any depth; only references this code creates stay unescaped. State paths: `foundation`, `boundaries/<id>/account`, `boundaries/<id>/contents`, and the handoff's `state.prefix` for apps. Module inputs follow Task 8's contract. The three factory roots re-export every contract output. `admin_role` is a full role ARN on AWS and `None` elsewhere; with `None`, no `assume_role` is written.
 - [ ] **Step 4: Run.** Expected: PASS. **Commit** `feat: render Terraform root files`
 
 ---
@@ -497,8 +518,9 @@ def test_output_is_stable(render_with):
 
 | Item | Inputs | Outputs |
 |---|---|---|
-| `<cloud>/foundation` | `company, starting_point, org, hierarchy, iam, guardrails, policies, networks, mirror, tags` | `place_ids` (map of path to provider ID) |
-| `<cloud>/boundary` | `boundary` (`id, app, env, region, place, place_id`), `owner_group, team_repo, deploy_workflow, org, guardrails, tags, network, state_bucket` | `cloud_id, state, deploy_identity, enforced_by` |
+| `<cloud>/foundation` | `company, starting_point, org, hierarchy, iam, guardrails, exceptions, policies, networks, mirror, tags` | `place_ids` (map of path to provider ID) |
+| `<cloud>/account` | `boundary` (`id, app, env, region, place, place_id`), `owner_group, org, guardrails, tags, network` | `cloud_id, admin_role` |
+| `<cloud>/boundary` | `boundary` (`id, app, env, region, place, cloud_id`), `team_repo, deploy_workflow, guardrails, tags, network, state_bucket` | `state, deploy_identity, enforced_by` |
 | Any solution or blueprint | `context` (`boundary, naming, tags, network, guardrails`) plus its own settings | whatever `item.yaml` lists |
 
 `deploy_workflow` is `<mirror.factory_repo>/.github/workflows/app-deploy.yml@refs/tags/v<factory_version>`. The boundary's deploy identity must trust only that workflow, running from `team_repo` in environment `env`.
@@ -507,7 +529,7 @@ def test_output_is_stable(render_with):
 
 ```python
 @pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
-@pytest.mark.parametrize("name", ["foundation", "boundary"])
+@pytest.mark.parametrize("name", ["foundation", "account", "boundary"])
 def test_rendered_inputs_match_the_document(cloud, name, render_kind, documented_inputs):
     rendered = set(render_kind(cloud, name)["module"][name]) - {"source"}
     assert rendered == documented_inputs(name)
@@ -518,7 +540,7 @@ def test_deploy_workflow_is_the_companys_mirror(render_kind):
 ```
 
 - [ ] **Step 2: Run** `pytest tests/test_contracts.py -v`. Expected: FAIL.
-- [ ] **Step 3: Write the document** with the table, the meaning of each field, and these rules: people get read-only access; a boundary is protected from being destroyed; with `existing`, `foundation` creates only below `org.parent_id`. Fix any mismatch in `render.py`.
+- [ ] **Step 3: Write the document** with the table, the meaning of each field, and these rules: people get read-only access, granted by `account`; an account is protected from being destroyed; with `existing`, `foundation` creates only below `org.parent_id`. Fix any mismatch in `render.py`.
 - [ ] **Step 4: Run.** Expected: PASS. **Commit** `docs: fix the contracts for cloud modules`
 
 ---
@@ -573,20 +595,21 @@ def test_unknown_answer_rejected(questions): ...                # SpecError name
 | `company <spec>` | effective settings as YAML |
 | `interview <answers> [--existing <spec>]` | company spec |
 | `requests <spec> <request>...` | one line per boundary |
-| `foundation <spec> --catalog NAME=PATH` | root file |
-| `boundary <spec> <request> --env E --places FILE --catalog NAME=PATH [--today DATE]` | root file |
-| `handoff <spec> <request> --env E --outputs FILE --catalog NAME=PATH [--today DATE]` | handoff file |
+| `foundation <spec> --catalog NAME=PATH [--today DATE]` | root file |
+| `account <spec> <request> --env E --places FILE --catalog NAME=PATH [--today DATE]` | root file |
+| `boundary <spec> <request> --env E --account FILE --catalog NAME=PATH [--today DATE]` | root file |
+| `handoff <spec> <request> --env E --account FILE --outputs FILE --catalog NAME=PATH [--today DATE]` | handoff file |
 | `app <app-spec> --published FILE --company FILE --catalog NAME=PATH` | root file |
 | `catalog <path>` | `ok` |
 
-`--outputs` and `--places` read the format of `terraform output -json`.
+`--outputs`, `--account` and `--places` read the format of `terraform output -json`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
 def test_answers_to_app_root(cloud, run, tmp_path): ...
-    # interview -> company -> requests -> foundation -> boundary -> handoff -> app; every exit code 0,
+    # interview -> company -> requests -> foundation -> account -> boundary -> handoff -> app; every exit code 0,
     # and the last output parses as JSON with exactly one module block
 
 def test_bad_spec_prints_every_problem_and_exits_1(run): ...   # two problems on stderr, no "Traceback"
