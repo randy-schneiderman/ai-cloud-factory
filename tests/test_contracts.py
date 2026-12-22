@@ -9,8 +9,10 @@ import pytest
 from cloud_factory import catalog
 from cloud_factory.boundaries import expand_request, state_bucket_name
 from cloud_factory.company import load_defaults
+from cloud_factory.documents import parse_yaml
 from cloud_factory.errors import SpecError
 from cloud_factory.handoff import build_handoff
+from cloud_factory.schemas import validate
 
 from conftest import _PER_CLOUD, TODAY
 
@@ -223,6 +225,13 @@ def test_required_cells_are_what_the_handoff_requires(cloud, returned):
 
 def guardrail_schemas():
     return schema("company")["properties"]["guardrails"]["properties"]
+
+
+def test_the_sample_handoff_in_the_design_is_valid():
+    design = CONTRACTS.parent / "superpowers/specs/2026-12-22-cloud-factory-design.md"
+    blocks = re.findall(r"```yaml\n(.*?)```", design.read_text(encoding="utf-8"), re.DOTALL)
+    [sample] = [block for block in blocks if block.startswith("schema: handoff/v1")]
+    validate(parse_yaml(sample), "handoff")
 
 
 def test_guardrail_table_has_every_guardrail():

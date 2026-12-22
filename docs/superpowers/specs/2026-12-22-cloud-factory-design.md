@@ -42,7 +42,7 @@ An open-source, opinionated cloud factory for Azure, AWS and GCP. A company desc
 - **No ClickOps. This is a foundational principle.** People have read-only console access in every boundary, and every change goes through a spec and the pipeline. There is no emergency write access; urgent fixes use the same pipeline. The only planned exception is time-limited sandboxes, a later feature (section 11).
 - A few first-time setup steps may exist only in a provider's console. The interview uses the CLI wherever it can and lists any such steps explicitly. **[call]**
 - Terraform or the provider's native CLI only. No Bicep, ARM templates or CloudFormation.
-- CLI is used only for what must exist before Terraform can run: the first state bucket and the factory's own identity. Everything else is Terraform. **[call]**
+- CLI is used only for what must exist before Terraform can run: the first state bucket, the factory's own identity, the central log storage and, on AWS, the policy types enabled on the organization root. Everything else is Terraform. **[call]**
 - No stored cloud keys. Pipelines use short-lived federated credentials. **[call]**
 - The company spec never contains secrets.
 
@@ -56,7 +56,7 @@ An open-source, opinionated cloud factory for Azure, AWS and GCP. A company desc
 
 The owner chose 1 and defined the shared catalog in section 7.
 
-One detail: Terraform needs module sources and versions written out in its files. A small script therefore turns a spec into a root file containing *only* provider, backend and module blocks. The same spec always gives the same file. It never writes resources.
+One detail: Terraform needs module sources and versions written out in its files. A small script therefore turns a spec into a root file containing *only* provider, backend, module and output blocks. The same spec, date and earlier outputs always give the same file. It never writes resources.
 
 ## 5. Structure
 
@@ -71,13 +71,14 @@ One detail: Terraform needs module sources and versions written out in its files
 
 - IAM and policy drive the shape of level 3. The interview asks where rules, access or billing differ and proposes a tree from the answers.
 - If nothing differs, the default tree is `platform`, `workloads/prod`, `workloads/nonprod`. **[call]**
-- AWS OUs pass down guardrails but not access grants. The factory assigns access account by account so the result matches the other two clouds.
+- AWS OUs pass down policies but not access grants. The factory assigns access account by account so the result matches the other two clouds.
+- Guardrails apply to each account, subscription or project, so that an exception can cover just one. Only the company's own policies apply to a place in the hierarchy.
 - Level 4 is always one whole subscription, account or project per app and environment. Azure teams create their own resource groups inside it.
 
 ### Starting points
 
-- **New org:** the factory sets up all four levels.
-- **Existing org:** the factory builds its tree under a new branch. It reads identity, root policy and billing settings but does not change them, never touches existing accounts, and applies its guardrails at the top of its own branch. The interview reports existing settings that conflict with the defaults.
+- **New org:** the identity service and its groups must already exist here too. The factory sets up the rest.
+- **Existing org:** the factory builds its tree under a new branch. It reads identity, root policy and billing settings but does not change them, never touches existing accounts, and applies its guardrails only to the accounts it makes or is given. The interview reports existing settings that conflict with the defaults.
 
 The interview detects which applies. Everything below the starting point is identical.
 
@@ -112,11 +113,11 @@ It changes nothing in the cloud. Running it again edits the existing spec.
 
 ### 6.2 Company spec
 
-Records only differences from the versioned defaults, and pins the factory version. A script combines defaults and differences, validates the result against the schema and shows the effective settings. Unknown settings are an error.
+There is one company spec per cloud, and a spec never changes cloud. A company on two clouds keeps two. A spec records only differences from the versioned defaults, and pins the factory version. A script combines defaults and differences, validates the result against the schema and shows the effective settings. Unknown settings are an error.
 
 Flexible areas: IAM roles and group mapping, policies, security, naming, tags, regions, hierarchy, approved catalog items, private catalog.
 
-**Default guardrails [call]:** allowed regions only; no public IPs; no public storage; encryption at rest; no long-lived identity keys; audit logs sent to a central logging boundary; required tags (app, owner, environment, cost center). A company can change any of these in its spec.
+**Default guardrails [call]:** allowed regions only; no public IPs; no public storage; encryption at rest; no long-lived identity keys; audit logs sent to central storage that the company creates and names; required tags (app, owner, environment, cost center). A company can change any of these in its spec.
 
 **How guardrails are enforced [call]:** by the cloud itself wherever it can. Where a cloud has no native control (required tags are uneven across the three), the pipeline check enforces the rule instead. The handoff says which applies to each guardrail.
 
@@ -124,7 +125,7 @@ Exceptions to a guardrail are granted only by the platform team, in the company 
 
 ### 6.3 Boundary request
 
-A pull request to the company repo: app name, owner, team repo, environments, cost center, and place in the tree. Checks validate it and show the Terraform plan. The platform team approves. Each boundary is applied separately with its own state.
+A pull request to the company repo: app name, owner, team repo and its numeric IDs (`team_repo_ids`), environments, cost center, region, place in the tree and, on Azure, the ID of a subscription a person supplies (`existing_id`). Checks validate it and show the Terraform plan. The platform team approves. Each boundary has two roots, `account` to create it and `boundary` to fill it, each applied separately with its own state.
 
 Each boundary gets:
 - a storage bucket for the team's Terraform state (versioned, encrypted, private)
@@ -137,7 +138,9 @@ An app with dev and prod gets two boundaries, and dev's identity cannot touch pr
 
 **Network:** the company owns it. The interview records which networks exist for each environment and region, a request names one, and the factory grants the boundary use of it. Neither the factory nor the catalog creates networks. Catalog items declare whether they need one, and the check rejects an app spec that uses such an item in a boundary without a network. **[call]** Services are reachable only on the company network unless the platform team grants an exception.
 
-The factory's own state is kept in the platform boundary, never in the team's bucket. Removing a request never destroys a boundary; retiring one is a separate, explicitly approved action. **[call]**
+On Azure a network lives in the boundary's own subscription, so it takes two steps: request the boundary without a network, then let the network team add one, record it and name it in the request.
+
+The factory's own state is kept in storage made during first-time setup, never in the team's bucket. Removing a request never destroys a boundary; retiring one is a separate, explicitly approved action. **[call]**
 
 ### 6.4 Handoff
 
@@ -145,20 +148,50 @@ The factory opens a pull request in the team's repo with one handoff file per en
 
 ```yaml
 schema: handoff/v1
-boundary:   { cloud: gcp, id: acme-orders-dev, app: orders, env: dev, region: us-east1 }
+boundary:   { cloud: gcp, id: acme-orders-dev, cloud_id: acme-orders-dev, app: orders, env: dev, region: us-east1 }
 state:      { bucket: acme-orders-dev-tfstate, prefix: apps/ }
-identity:   { deploy_as: sa-deploy@acme-orders-dev.iam.gserviceaccount.com, auth: oidc }
-guardrails: { allowed_regions: [us-east1], public_ip: denied, public_storage: denied }
-naming:     { pattern: "{org}-{app}-{env}-{resource}" }
+identity:
+  deploy_as: sa-deploy@acme-orders-dev.iam.gserviceaccount.com
+  auth: oidc
+  provider: projects/123456789012/locations/global/workloadIdentityPools/github/providers/github
+guardrails:
+  allowed_regions:    { value: [us-east1], enforced_by: cloud }
+  public_ip:          { value: denied, enforced_by: cloud }
+  public_storage:     { value: denied, enforced_by: cloud }
+  identity_keys:      { value: denied, enforced_by: cloud }
+  encryption_at_rest: { value: required, enforced_by: cloud }
+  audit_logs:         { value: central, enforced_by: cloud }
+  required_tags:      { value: [app, owner, environment, cost_center], enforced_by: pipeline }
+naming:     { pattern: "acme-orders-dev-{resource}" }
 tags:       { app: orders, owner: team-orders, environment: dev, cost_center: "1234" }
-network:    { id: projects/acme-net-dev/global/networks/shared, subnets: [apps-us-east1] }
+network:
+  id: projects/acme-net-dev/global/networks/shared
+  subnets: [projects/acme-net-dev/regions/us-east1/subnetworks/apps-us-east1]
 permissions: { may_combine_solutions: false }
 catalog:
-  - { item: gcp/data-landing-zone, tier: blueprint, version: 1.0.0, needs_network: true, settings_schema: <url> }
-  - { item: gcp/api-postgres, tier: solution, version: 1.2.0, needs_network: true, settings_schema: <url> }
+  - item: gcp/data-landing-zone
+    tier: blueprint
+    version: 1.0.0
+    fits: Storage and a warehouse for incoming data
+    needs_network: true
+    locked: {}
+    settings_schema:
+      type: object
+      additionalProperties: false
+      properties: { name: { type: string }, size: { enum: [small, large] } }
+  - item: gcp/api-postgres
+    tier: solution
+    version: 1.2.0
+    fits: A container API with a managed Postgres database
+    needs_network: true
+    locked: { backup_days: 30 }
+    settings_schema:
+      type: object
+      additionalProperties: false
+      properties: { size: { enum: [small, large] }, backup_days: { type: integer } }
 platform_team:
   discuss: "#platform-help"
-  work_items: { system: jira, project: PLAT, template: <url> }
+  work_items: { system: jira, project: PLAT, template: "https://example.com/work-item.md" }
 ```
 
 **When the catalog doesn't fit,** the handoff tells the developer and their agent how to start a discussion with the platform team about a custom blueprint, and where to file the work item (Jira, Azure DevOps, GitHub Issues or another system). The agent drafts the item from the template: what is needed, which blueprints were considered, and why they don't fit. It files the item using the developer's own access, or gives them the text to file. The factory holds no tracker credentials. **[call]**
@@ -263,3 +296,22 @@ It has the largest blast radius in the design.
 - Importing existing accounts into the factory.
 - Azure resource groups as a smaller boundary.
 - Ingest gateway blueprint (next after the first version).
+
+## 12. Changed while building the core
+
+The owner approved the earlier text. These statements changed since, each for the reason given.
+
+- **Section 3:** the CLI also creates the central log storage and, on AWS, enables the policy types, because both must exist before the first run.
+- **Section 4:** roots also hold `output` blocks, because the next step reads them.
+- **Section 4:** the same file needs the same date and earlier outputs too, because exceptions expire and later roots use what earlier ones return.
+- **Section 5:** the identity service and its groups must already exist, also in a new org, because the factory only refers to groups and does not create them.
+- **Section 5:** guardrails apply to each account and only the company's own policies to a place, because an exception for one boundary cannot undo a rule inherited from above.
+- **Section 6.2:** central audit logs go to storage the company creates and names, because it must exist before the first boundary logs to it.
+- **Section 6.2:** there is one company spec per cloud, which never changes cloud, because defaults, IDs and catalog items differ per cloud and existing boundaries depend on them. This holds for the catalog list in section 7 too.
+- **Section 6.3:** requests also hold a region, because every boundary has one.
+- **Section 6.3:** requests also hold `team_repo_ids`, so that someone who re-creates a deleted repository's name does not get its access.
+- **Section 6.3:** requests also hold `existing_id` on Azure, for a subscription that cannot be created automatically.
+- **Section 6.3:** each boundary has two roots with a state each, because Terraform cannot sign in to an account in the run that creates it.
+- **Section 6.3:** Azure networks take two steps and live in the subscription, because a VM's network interface must be in the same subscription as its network.
+- **Section 6.3:** the factory's state is in storage made during first-time setup, because it must exist before there is any boundary.
+- **Section 6.4:** the sample handoff now matches `handoff.v1.json`, because the format was settled after the sample was written.
