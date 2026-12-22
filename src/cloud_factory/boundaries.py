@@ -54,15 +54,13 @@ def _id_problems(cloud, boundary_id):
     if len(boundary_id) > limit:
         problems.append(f"boundary ID {boundary_id} is {len(boundary_id)} characters; "
                         f"{cloud} allows at most {limit}")
-    if cloud != "gcp":
-        return problems
-    if len(boundary_id) < _GCP_ID_MINIMUM:
+    if cloud == "gcp" and len(boundary_id) < _GCP_ID_MINIMUM:
         problems.append(f"boundary ID {boundary_id} is too short; "
                         f"gcp needs at least {_GCP_ID_MINIMUM} characters")
     if not re.match(r"[a-z]", boundary_id):
-        problems.append(f"boundary ID {boundary_id} must start with a letter on gcp")
+        problems.append(f"boundary ID {boundary_id} must start with a letter")
     if boundary_id.endswith("-"):
-        problems.append(f"boundary ID {boundary_id} cannot end in a hyphen on gcp")
+        problems.append(f"boundary ID {boundary_id} cannot end in a hyphen")
     return problems
 
 
@@ -89,7 +87,7 @@ def _network_problems(path, name, network, env, region):
     return problems
 
 
-def _expand(company, request, check_ids):
+def _expand(company, request, check_ids, today):
     """The boundaries of a schema-valid request, and everything wrong with them.
 
     `check_ids` is off when the naming pattern itself is wrong, which is reported once.
@@ -99,7 +97,7 @@ def _expand(company, request, check_ids):
     for env, settings in request["environments"].items():
         path = f"environments.{env}"
         boundary_id = _boundary_id(company, request["app"], env)
-        guardrails = guardrails_for(company, boundary_id, date.today())
+        guardrails = guardrails_for(company, boundary_id, today)
         if check_ids:
             problems += [f"{path}: {line}"
                          for line in _id_problems(company["cloud"], boundary_id)]
@@ -139,8 +137,9 @@ def _clash_problems(sources):
     return problems
 
 
-def _check(company, requests):
+def _check(company, requests, today):
     """`requests` pairs each request with the text that goes in front of its problems."""
+    today = today or date.today()
     pattern_problems = _pattern_problems(company["naming"]["boundary"])
     boundaries, problems, sources = [], list(pattern_problems), {}
     for prefix, request in requests:
@@ -149,7 +148,8 @@ def _check(company, requests):
         except SpecError as error:
             problems += [prefix + line for line in error.problems]
             continue
-        expanded, found = _expand(company, request, check_ids=not pattern_problems)
+        expanded, found = _expand(company, request, check_ids=not pattern_problems,
+                                  today=today)
         problems += [prefix + line for line in found]
         boundaries += expanded
         if not pattern_problems:
@@ -161,17 +161,20 @@ def _check(company, requests):
     return boundaries
 
 
-def expand_request(company: dict, request: dict) -> list[Boundary]:
+def expand_request(company: dict, request: dict, *,
+                   today: date | None = None) -> list[Boundary]:
     """One boundary per environment of the request. `company` is the effective settings.
 
-    Region and tag rules are those in force today, exceptions included.
+    Region and tag rules are those in force on `today` (default: the current date),
+    exceptions included.
     """
-    return _check(company, [("", request)])
+    return _check(company, [("", request)], today)
 
 
-def check_requests(company: dict, requests: dict[str, dict]) -> list[Boundary]:
+def check_requests(company: dict, requests: dict[str, dict], *,
+                   today: date | None = None) -> list[Boundary]:
     """Expand every request, keyed by file name, and check that no two share an ID."""
-    return _check(company, [(f"{name}: ", requests[name]) for name in sorted(requests)])
+    return _check(company, [(f"{name}: ", requests[name]) for name in sorted(requests)], today)
 
 
 def state_bucket_name(cloud: str, boundary_id: str) -> str:
@@ -183,10 +186,10 @@ def state_bucket_name(cloud: str, boundary_id: str) -> str:
     return boundary_id.replace("-", "")[:18] + digest
 
 
-def boundary_tags(company: dict, b: Boundary) -> dict[str, str]:
+def boundary_tags(company: dict, b: Boundary, *, today: date | None = None) -> dict[str, str]:
     """The tags every resource in the boundary carries. Raises SpecError if one is missing."""
     tags = _tags(company, b.app, b.owner_group, b.env, b.cost_center)
-    required = guardrails_for(company, b.id, date.today())["required_tags"]
+    required = guardrails_for(company, b.id, today or date.today())["required_tags"]
     problems = _tag_problems(required, tags, b.id)
     if problems:
         raise SpecError(problems)

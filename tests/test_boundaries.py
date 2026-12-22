@@ -1,5 +1,6 @@
 import hashlib
 from dataclasses import FrozenInstanceError
+from datetime import date
 
 import pytest
 
@@ -146,17 +147,46 @@ def test_network_must_match_environment_and_region(company, make_request, env, r
         expand_request(company, request)
 
 
-@pytest.mark.parametrize("expires,allowed", [("2999-01-01", True), ("2000-01-01", False)])
-def test_region_exception_applies_until_it_expires(company, make_request, expires, allowed):
-    company["exceptions"] = [{"guardrail": "allowed_regions", "value": ["eu-west-1"],
-                              "boundaries": ["acme-orders-dev"], "reason": "trial",
-                              "expires": expires}]
+LAST_DAY, DAY_AFTER = date(2027, 1, 31), date(2027, 2, 1)
+
+
+def exception(guardrail, value):
+    return {"guardrail": guardrail, "value": value, "boundaries": ["acme-orders-dev"],
+            "reason": "trial", "expires": LAST_DAY.isoformat()}
+
+
+@pytest.mark.parametrize("expand", [
+    lambda company, request, today: expand_request(company, request, today=today),
+    lambda company, request, today: check_requests(company, {"one.yaml": request}, today=today),
+], ids=["expand_request", "check_requests"])
+def test_region_exception_ends_after_its_last_day(company, make_request, expand):
+    company["exceptions"] = [exception("allowed_regions", ["eu-west-1"])]
     request = make_request(envs=["dev"], region="eu-west-1")
-    if allowed:
-        assert [b.region for b in expand_request(company, request)] == ["eu-west-1"]
-    else:
-        with pytest.raises(SpecError, match="eu-west-1"):
-            expand_request(company, request)
+    assert [b.region for b in expand(company, request, LAST_DAY)] == ["eu-west-1"]
+    with pytest.raises(SpecError, match="eu-west-1"):
+        expand(company, request, DAY_AFTER)
+
+
+def test_tag_exception_ends_after_its_last_day(company, make_request):
+    company["guardrails"]["required_tags"] = ["team"]
+    company["exceptions"] = [exception("required_tags", ["app"])]
+    [b] = expand_request(company, make_request(envs=["dev"]), today=LAST_DAY)
+    assert boundary_tags(company, b, today=LAST_DAY)["app"] == "orders"
+    with pytest.raises(SpecError, match="team"):
+        boundary_tags(company, b, today=DAY_AFTER)
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+@pytest.mark.parametrize("pattern,fault", [("1-{app}", "start with a letter"),
+                                           ("-{app}", "start with a letter"),
+                                           ("{app}-{env}-", "end in a hyphen")])
+def test_id_start_and_end_on_every_cloud(cloud, pattern, fault, make_company, make_request):
+    company = make_company(cloud)
+    company["naming"]["boundary"] = pattern
+    region = company["guardrails"]["allowed_regions"][0]
+    request = make_request(app="abcdef", envs=["d"], region=region)
+    [line] = problems(expand_request, company, request)
+    assert line.startswith("environments.d:") and fault in line
 
 
 def test_state_bucket_names():
