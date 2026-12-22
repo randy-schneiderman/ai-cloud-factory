@@ -394,7 +394,8 @@ def test_catalog_addresses_that_can_be_pinned(url, company_doc):
     "https://github.com/acme/${s3cret}.git", "ssh://-oProxyCommand=x/acme/c.git",
     "-u@github.com:acme/c.git", "git@github.com:acme//c.git", "git@github.com:/acme/c.git",
     "git@github.com:acme/c.git?ref=x", "github.com/acme/c.git", "../catalog",
-    "file:///srv/catalog", "http://github.com/acme/c.git"])
+    "git@github.com:c.git", "https://github.com/acme/%zz.git", "file:///srv/catalog",
+    "http://github.com/acme/c.git"])
 def test_catalog_addresses_that_cannot(url, company_doc):
     company_doc["catalog"]["sources"][0]["url"] = url
     assert problems(company_doc) == [

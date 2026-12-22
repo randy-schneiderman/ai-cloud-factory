@@ -34,6 +34,9 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 | boundary | the boundary's region, ID and tags. aws: assumes `admin_role` | the factory's bucket |
 | app | the boundary's region, ID and tags | the team's bucket |
 
+- Every root runs in a new, empty folder that holds only the factory's file. Terraform loads every
+  `.tf`, `.tf.json` and override file it finds in the folder, so any other file there could change
+  what runs. An app root never runs in the team's own folder, where the team could add Terraform.
 - One provider is configured: `azurerm`, `aws` or `google`.
 - A module may use that provider, `random` and `time`. Nothing else.
 - A module declares `required_providers` with its version limits. The root sets none.
@@ -108,6 +111,22 @@ cancels the subscription, and only the root's provider block could stop it. Plac
 `azurerm_management_group_subscription_association`, whose destruction only moves it. Put no
 delete lock on the subscription.
 
+## When an exception ends or trust changes
+
+The three commands `account`, `boundary` and `handoff` must be run again for a boundary, and the
+two roots applied, when:
+
+- an exception for it is added, changed or removed, or passes its expiry date
+- `iam.trusted` changes for its team
+
+**No scheduled run does this yet; it comes with plan 3.** Until someone does it, an expired
+exception stays in force in the cloud.
+
+`app` compares the published handoff with the current company spec, by today's date in UTC. If a
+guardrail or permission differs, in either direction, it refuses every app of that boundary until
+the platform team publishes the handoff again. That stops new changes by the team. It takes
+nothing back in the cloud.
+
 ## Rules
 
 - **People get read-only access.** `account` grants it, to the groups in `access`. No person gets
@@ -156,7 +175,7 @@ delete lock on the subscription.
 |---|---|---|---|
 | `cloud_id` | string, not empty | subscription ID, account ID or project ID | `"111122223333"` |
 | `admin_role` | string or `null` | aws: full ARN of the role the factory assumes to fill the account. azure and gcp: `null` | `"arn:aws:iam::111122223333:role/FactoryAdmin"` |
-| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only the pipeline's check does). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline` | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
+| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only the pipeline's check does, [which does not exist yet](#guardrails)). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline` | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
 
 ### `boundary`
 
@@ -275,11 +294,34 @@ Nor can it grant a workload identity a role that could change any of these.
 |---|---|---|
 | aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider, the state bucket's configuration and the permissions boundary, and on deleting the state bucket or old object versions (`s3:DeleteBucket`, `s3:DeleteObjectVersion`), repeated in the permissions boundary. The guardrail SCPs, which also protect the audit trail, are outside its reach. Shared subnets belong to the company's account, so it cannot change them | the exact policies |
 | azure | a custom role on the subscription (never plain `Contributor`), with the exclusions below; `Role Based Access Control Administrator` with a condition that allows only listed roles and bars its own principal; `Storage Blob Data Contributor` and `Storage Queue Data Contributor` on the subscription | how to stop it changing the identity, its federated credential and the storage account, versioning and soft delete included. A read-only lock on their resource group does it, but must be lifted to update them |
-| gcp | named admin roles, none of which can change log sinks or grant one that can, never `roles/owner` or `roles/editor`; a condition limiting the roles it may grant; on the host project only use of the subnets, so firewall rules stay with the company | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy. It gets no permission to update or delete the state bucket |
+| gcp | leave to enable APIs (see [APIs on gcp](#apis-on-gcp)); named admin roles, none of which can change log sinks or grant one that can, never `roles/owner` or `roles/editor`; a condition limiting the roles it may grant; on the host project only use of the subnets, so firewall rules stay with the company | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy. It gets no permission to update or delete the state bucket |
 
 - aws: `boundary` creates the permissions boundary policy `factory-permissions-boundary`. The
   deploy identity may only create roles that carry it, and solutions and blueprints attach it, by
   that name, to every role they create.
+
+#### APIs on gcp
+
+A new project has most APIs switched off. Each API is enabled by whoever needs it:
+
+- `account` always enables this list, and nothing else:
+
+| API | Why `account` enables it |
+|---|---|
+| `serviceusage.googleapis.com` | the others are enabled through it |
+| `cloudresourcemanager.googleapis.com` | reading the project and its access rules |
+| `compute.googleapis.com` | attaching to a Shared VPC, and the Google APIs service agent, `<number>@cloudservices.gserviceaccount.com` |
+| `container.googleapis.com` | the GKE service agent, `service-<number>@container-engine-robot.iam.gserviceaccount.com`. On the host project it also needs `roles/container.hostServiceAgentUser` |
+| `run.googleapis.com` | the Cloud Run service agent, `service-<number>@serverless-robot-prod.iam.gserviceaccount.com` |
+
+- Those service agents exist only once their API is enabled, and `account` grants them use of the
+  subnets. So it enables the APIs first. It does so without a network too, so that adding one
+  later needs no other change.
+- `boundary` enables what it uses itself, such as `iam`, `iamcredentials`, `sts` and `storage`.
+- An item enables the APIs it uses, also those on the lists above. It sets
+  `disable_on_destroy = false`, because another item may use the same API.
+- The deploy identity may enable APIs (`serviceusage.services.enable`).
+- This list comes from Google's documentation and is not yet proven live.
 
 #### Azure custom role exclusions
 
@@ -307,15 +349,16 @@ A workload identity that must join a subnet, such as a cluster's, gets this role
 - Made by `boundary`, with the subscription as its assignable scope. It holds only the subnet join
   and network read actions.
 - Made even when `network` is `null`, so adding a network later needs no other change.
-- An item builds the name from `context.boundary.id` and looks it up at the subscription
-  (`context.boundary.cloud_id`).
+- An item builds the name from `context.boundary.id` and looks it up with the scope
+  `/subscriptions/<cloud_id>`, `<cloud_id>` being `context.boundary.cloud_id`.
 
 #### Azure data roles
 
 - `boundary` grants the deploy identity `Storage Blob Data Contributor` and
   `Storage Queue Data Contributor` on the subscription, which is its own boundary. That covers its
   state. It cannot grant itself any other.
-- An item that creates a workload identity grants it its own data roles.
+- An item that creates a workload identity grants it its data roles on the item's own storage,
+  never on the subscription.
 - These blob roles also let their holder delete a container, the state container included, through
   the storage data API. Container soft delete recovers it: restore it within 30 days, before
   anything creates a container of the same name.
@@ -328,13 +371,16 @@ The roles the deploy identity may grant, listed in its condition, include at lea
 - `Storage Queue Data Contributor`, `Storage Queue Data Reader`,
   `Storage Queue Data Message Processor`, `Storage Queue Data Message Sender`
 
-`boundary` may list more, but none that could change anything the deploy identity cannot.
+An item whose workload identity needs a role that is not on the list adds it to `boundary`'s list
+in the same change. Never add a role that could change anything the deploy identity
+[cannot change](#what-it-may-do).
 
 ## State recovery
 
 An identity that writes state can also damage it. So, on every cloud: **deleted or overwritten
 state stays recoverable for at least 30 days, and the deploy identity cannot shorten that.**
-`boundary` sets this up.
+`boundary` sets this up. The table comes from the providers' documentation and is not yet proven
+live.
 
 | Cloud | Required on the state storage | Does the state access include deleting objects? |
 |---|---|---|
@@ -349,7 +395,7 @@ state stays recoverable for at least 30 days, and the deploy identity cannot sho
 | Cloud | Before the request | `account` does | `boundary` does |
 |---|---|---|---|
 | aws | the company shares the subnets with the organization or OU | nothing to share | uses them |
-| gcp | the company has a Shared VPC host project | attaches the project to the host and grants its service agents use of the subnets | grants the deploy identity use of the subnets |
+| gcp | the company has a Shared VPC host project | enables [the APIs](#apis-on-gcp), attaches the project to the host and grants its service agents use of the subnets | grants the deploy identity use of the subnets |
 | azure | the network must be inside the boundary's own subscription: a VM's network interface has to be in the same subscription as its network | nothing | uses it |
 
 On azure, so: request the boundary without a network, let the network team add one to the new
@@ -378,6 +424,9 @@ Every role is read-only.
 
 `account` applies all seven, to its one subscription, account or project. `account` and
 `boundary` get plain values. A solution or blueprint gets each as `{value, enforced_by}`.
+
+**The pipeline check for guardrails marked `pipeline` does not exist yet; it comes with plan 3.
+Until then such a guardrail is not enforced.**
 
 | Guardrail | Value | Default |
 |---|---|---|
@@ -440,7 +489,6 @@ Azure billing scope (`/providers/Microsoft.Billing/billingAccounts/<id>` followe
 |---|---|
 | Enterprise Agreement | `/enrollmentAccounts/<id>` |
 | Microsoft Customer Agreement | `/billingProfiles/<id>/invoiceSections/<id>` |
-| Microsoft Partner Agreement | `/customers/<id>` |
 | Subscriptions supplied by a person | nothing |
 
 ## Solutions and blueprints

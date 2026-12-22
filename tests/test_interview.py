@@ -346,6 +346,15 @@ def test_an_invalid_cloud_is_the_only_cloud_message(questions, answers):
     assert found == ["cloud: must be one of: azure, aws, gcp"]
 
 
+def test_the_top_folder_is_answered_with_quotes(questions, answers):
+    ask = next(q["ask"] for q in questions if q["id"] == "state_prefix")
+    assert '""' in ask
+    spec = company_from_answers(questions, {**answers("aws-new"), "state_prefix": ""})
+    assert spec["factory_state"]["prefix"] == ""
+    assert problems(questions, {**answers("aws-new"), "state_prefix": None}) == [
+        "factory_state.prefix: is required but missing"]
+
+
 def test_exceptions_are_asked_after_what_they_change(questions):
     ids = [question["id"] for question in questions]
     for earlier in ("policies", "audit_log_destination", "resource_naming", "allowed_regions"):

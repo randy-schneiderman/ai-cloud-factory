@@ -17,7 +17,11 @@ These come in later plans:
 - the cloud modules: `foundation`, `account`, `boundary` and the example solutions and
   blueprints, on every cloud. Until then there is no public catalog, and the root files have
   nothing to run. [The contracts](docs/contracts.md) say what each module must do.
-- the pipelines that run these commands
+- the pipelines that run these commands (plan 3). Two things wait for them:
+  - Nothing runs on a schedule, so an expired exception stays in force in the cloud until someone
+    runs the commands again (see [below](#when-an-exception-ends-or-trust-changes)).
+  - The pipeline check for guardrails marked `pipeline` does not exist, so until then such a
+    guardrail is not enforced. A handoff marks each guardrail `cloud` or `pipeline`.
 - the examples and the guide for app agents
 
 ## The four levels
@@ -67,11 +71,23 @@ Installing the factory itself as a package, also not tested here, would give the
 short name `cloud-factory`. The form below runs them from a copy of this repository without that.
 
 Every command prints its result on stdout. Problems go to stderr, one per line, and then nothing
-is printed on stdout (a file you redirected to is left empty). The exit status is 0 on success, 1
-when something is rejected and 2 on wrong usage.
+is printed on stdout. Lines that start with `note:` reject nothing. The exit status is 0 on
+success, 1 when something is rejected and 2 on wrong usage.
 
-The walk below is for a company on aws, run in the company's repository, with a checkout of the
-catalog in `../catalog`. It was run against a stand-in catalog made for the purpose.
+A command that fails leaves the file you redirected to empty. So a file that is read again is
+written under a new name first, and `&&` moves it into place only after success. The roots are
+written directly, because Terraform refuses an empty `main.tf.json`.
+
+The walk below is for a company on aws. It was run against a stand-in catalog made for the
+purpose. Put three checkouts side by side:
+
+```text
+cloud-factory/   your mirror of this repository
+catalog/         your mirror of the catalog
+company/         the company's repository
+```
+
+Run everything in the company's repository:
 
 ```sh
 export PYTHONPATH=../cloud-factory/src
@@ -80,20 +96,42 @@ export PYTHONPATH=../cloud-factory/src
 ### 1. Describe the company
 
 A coding agent asks the questions in [the interview guide](interview/README.md) and writes the
-answers to `answers.yaml`.
+answers to `answers.yaml`. A short one, with made-up values:
+
+```yaml
+cloud: aws
+company: acme
+root_id: r-ab12
+billing_id: "111122223333"
+account_email: aws+{boundary}@acme.com
+factory_repo: acme/cloud-factory
+state_bucket: acme-factory-tfstate
+state_prefix: factory/            # "" for the top of the bucket
+state_region: us-east-1
+groups:
+  platform-team: 906790d2-0000-0000-0000-000000000001
+  team-orders: 906790d2-0000-0000-0000-000000000002
+platform_group: platform-team
+audit_log_destination: arn:aws:s3:::acme-audit-logs
+allowed_regions: [us-east-1]
+catalog_sources:
+  - { name: public, url: "https://github.com/acme/cloud-factory-catalog.git" }
+discuss: "#platform-help"
+work_items_system: jira
+work_items_project: PLAT
+work_items_template: https://example.com/work-item.md
+```
 
 ```sh
-python3 -m cloud_factory.cli interview answers.yaml > company.yaml
+python3 -m cloud_factory.cli interview answers.yaml > company.new.yaml && mv company.new.yaml company.yaml
 python3 -m cloud_factory.cli company company.yaml
 ```
 
 `company` shows the effective settings: the defaults with your differences. To change a spec,
-answer only what changes, and write to a new file: redirecting onto the file that `--existing`
-reads would empty it first.
+answer only what changes, here in `changes.yaml` (such as `discuss: "#cloud-help"`):
 
 ```sh
-python3 -m cloud_factory.cli interview changes.yaml --existing company.yaml > company.new.yaml
-mv company.new.yaml company.yaml
+python3 -m cloud_factory.cli interview changes.yaml --existing company.yaml > company.new.yaml && mv company.new.yaml company.yaml
 ```
 
 `--summary` prints what the spec changes, for the people who approve it, instead of the spec.
@@ -101,8 +139,13 @@ mv company.new.yaml company.yaml
 
 ### 2. Check the requests
 
-A team asks for boundaries in a request file, one per app, such as `requests/orders.yaml`
-([schema](src/cloud_factory/data/schemas/request.v1.json)):
+A team asks for boundaries in a request file, one per app, kept in one folder:
+
+```sh
+mkdir -p requests
+```
+
+Such as `requests/orders.yaml` ([schema](src/cloud_factory/data/schemas/request.v1.json)):
 
 ```yaml
 schema: request/v1
@@ -123,7 +166,11 @@ python3 -m cloud_factory.cli requests company.yaml requests/orders.yaml
 
 Give **every** request of the company at once. `requests` is the command that checks them
 together, for example that no two make the same boundary ID. `account`, `boundary` and `handoff`
-look only at the one request they are given.
+look only at the one request they are given. An exception for a boundary that none of the given
+requests makes gets a `note:`.
+
+It prints each boundary's ID, such as `acme-orders-dev`. From here on, the files and folders of
+one boundary carry its ID, so that no two boundaries share one.
 
 ### 3. Build the organization and a boundary
 
@@ -138,57 +185,77 @@ here on reads approved items from a catalog, and there is no public one yet. To 
 - the Terraform of each item beside its `item.yaml`, to apply the roots
 
 Each step writes a Terraform root. A pipeline applies it, then saves what
-`terraform output -json` prints in that root: the next step reads that file.
+`terraform output -json` prints in that root: the next step reads that file. Terraform loads every
+configuration file in the folder it runs in, so each root gets a folder of its own that holds
+nothing else.
 
 ```sh
-mkdir -p roots/foundation roots/account roots/boundary handoffs
+mkdir -p roots/foundation roots/account/acme-orders-dev roots/boundary/acme-orders-dev handoffs
 python3 -m cloud_factory.cli foundation company.yaml --catalog public=../catalog > roots/foundation/main.tf.json
 ```
 
 After applying it, with its outputs in `places.json`:
 
 ```sh
-python3 -m cloud_factory.cli account company.yaml requests/orders.yaml --env dev --places places.json --catalog public=../catalog > roots/account/main.tf.json
+python3 -m cloud_factory.cli account company.yaml requests/orders.yaml --env dev --places places.json --catalog public=../catalog > roots/account/acme-orders-dev/main.tf.json
 ```
 
-After applying that, with its outputs in `account.json`:
+After applying that, with its outputs in `acme-orders-dev.account.json`:
 
 ```sh
-python3 -m cloud_factory.cli boundary company.yaml requests/orders.yaml --env dev --account account.json --catalog public=../catalog > roots/boundary/main.tf.json
+python3 -m cloud_factory.cli boundary company.yaml requests/orders.yaml --env dev --account acme-orders-dev.account.json --catalog public=../catalog > roots/boundary/acme-orders-dev/main.tf.json
 ```
 
-After applying that, with its outputs in `outputs.json`:
+After applying that, with its outputs in `acme-orders-dev.boundary.json`:
 
 ```sh
-python3 -m cloud_factory.cli handoff company.yaml requests/orders.yaml --env dev --account account.json --outputs outputs.json --catalog public=../catalog > handoffs/handoff.dev.yaml
+python3 -m cloud_factory.cli handoff company.yaml requests/orders.yaml --env dev --account acme-orders-dev.account.json --outputs acme-orders-dev.boundary.json --catalog public=../catalog > handoffs/acme-orders-dev.new.yaml && mv handoffs/acme-orders-dev.new.yaml handoffs/acme-orders-dev.yaml
 ```
 
 The handoff is published to the team's repository. It holds no secrets, and an output marked
-sensitive is refused.
+sensitive is refused. So are the outputs of another boundary.
 
 - `--catalog NAME=PATH` gives a git checkout of the source `NAME` in `catalog.sources`. Repeat it
   for each source that has approved items.
-- Exceptions to guardrails are judged by today's date in UTC. `requests`, `account`, `boundary`
-  and `handoff` take `--today YYYY-MM-DD` to set another.
+- Exceptions to guardrails are judged by today's date in UTC. `requests`, `account`, `boundary`,
+  `handoff` and `app` take `--today YYYY-MM-DD` to set another.
 - A policy's `file` is read relative to the folder of the company spec and must stay inside it.
+
+### When an exception ends or trust changes
+
+Run `account`, `boundary` and `handoff` again for the boundary, apply the two roots and publish
+the handoff, whenever an exception for it is added, changed or removed or expires, or
+`iam.trusted` changes for its team. **No scheduled run does this yet; it comes with plan 3. Until
+someone does it, an expired exception stays in force in the cloud.** Meanwhile `app` refuses every
+app of that boundary, because the published handoff no longer matches the company spec.
 
 ### 4. Check an app and write its root
 
 The team keeps its copy of the handoff beside its app spec, which names it. Here both are in
-`app/`. The app spec, `app/app.yaml` ([schema](src/cloud_factory/data/schemas/app.v1.json)):
+`app/acme-orders-dev/`:
+
+```sh
+mkdir -p app/acme-orders-dev roots/app
+cp handoffs/acme-orders-dev.yaml app/acme-orders-dev/acme-orders-dev.yaml
+```
+
+The app spec, `app/acme-orders-dev/app.yaml` ([schema](src/cloud_factory/data/schemas/app.v1.json)):
 
 ```yaml
 schema: app/v1
-boundary: ./handoff.dev.yaml
+boundary: ./acme-orders-dev.yaml
 use:
   - blueprint: aws/data-landing-zone    # an item the handoff offers
     settings: { name: orders-data }     # the handoff lists the settings an item takes
 ```
 
 ```sh
-cp handoffs/handoff.dev.yaml app/handoff.dev.yaml
-python3 -m cloud_factory.cli app app/app.yaml --published handoffs/handoff.dev.yaml --company company.yaml --catalog public=../catalog > app/main.tf.json
+mkdir roots/app/acme-orders-dev && python3 -m cloud_factory.cli app app/acme-orders-dev/app.yaml --published handoffs/acme-orders-dev.yaml --company company.yaml --catalog public=../catalog > roots/app/acme-orders-dev/main.tf.json
 ```
+
+**The root goes into a new, empty folder, never into the team's.** Terraform also loads every other
+`.tf`, `.tf.json` and override file in the folder, so in the team's folder a team could add
+Terraform of its own. `mkdir` fails if the folder is already there: remove it before the next run.
 
 **`--published` and `--company` must come from the company's repository, from its protected main
 branch, never the team's.** Every decision is taken from them. The team's copy of the handoff is

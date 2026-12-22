@@ -1,7 +1,8 @@
 """The command line. It reads files, calls the other modules and prints.
 
 The result goes to stdout, and only when the command succeeds. Problems go to stderr, one per
-line. So do notes, which start with `note:` and reject nothing. Exit status: 0 success, 1 rejected, 2 wrong usage.
+line. So do notes, which start with `note:` and reject nothing.
+Exit status: 0 success, 1 rejected, 2 wrong usage.
 """
 import argparse
 import json

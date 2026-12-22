@@ -61,7 +61,8 @@ questions:
     topic: starting point
     ask: >-
       Under which folder of it should the state go? Give folder names that each end in a slash,
-      such as factory/, or an empty answer for the top.
+      such as factory/, or "" (two quotes) for the top. A line with nothing after the colon means
+      null, which removes the setting instead.
     why: It keeps the factory's state apart from anything else in the same storage.
     writes: factory_state.prefix
 
@@ -119,8 +120,7 @@ questions:
       111122223333. gcp: the billing account ID, such as 000000-000000-000000. azure:
       /providers/Microsoft.Billing/billingAccounts/<id> followed by /enrollmentAccounts/<id>
       (Enterprise Agreement), /billingProfiles/<id>/invoiceSections/<id> (Microsoft Customer
-      Agreement), /customers/<id> (Microsoft Partner Agreement), or nothing when a person
-      supplies each subscription.
+      Agreement), or nothing when a person supplies each subscription.
     why: Each account, subscription or project is created under it.
     writes: org.billing_id
 
@@ -290,7 +290,8 @@ questions:
     topic: catalog
     ask: >-
       Where is your mirror of the catalog, and do you have a private catalog? Each entry has a
-      name and a git URL. The default items come from the source named public, such as
+      name and a git address (https://, ssh:// or git@host:path, without a password or token).
+      The default items come from the source named public, such as
       [{name: public, url: "https://github.com/acme/cloud-factory-catalog.git"}].
     why: The factory reads every approved item from one of these.
     writes: catalog.sources

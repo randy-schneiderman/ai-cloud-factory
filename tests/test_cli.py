@@ -9,9 +9,11 @@ from pathlib import Path
 import pytest
 
 from cloud_factory import cli
+from cloud_factory.boundaries import check_requests
 from cloud_factory.cli import main
+from cloud_factory.company import effective_company
 from cloud_factory.documents import dump_yaml, load_yaml, parse_yaml
-from cloud_factory.interview import summary
+from cloud_factory.interview import company_from_answers, summary
 from cloud_factory.schemas import validate
 
 REPO = Path(__file__).parent.parent
@@ -500,11 +502,41 @@ def test_catalog(aws, ok, fail, tmp_path):
 def test_the_readme_examples_are_valid_specs():
     text = (REPO / "README.md").read_text(encoding="utf-8")
     examples = [parse_yaml(block) for block in re.findall(r"```yaml\n(.*?)```", text, re.S)]
-    assert [doc["schema"] for doc in examples] == ["request/v1", "app/v1"]
-    for doc in examples:
+    answers, *specs = examples
+    assert [doc["schema"] for doc in specs] == ["request/v1", "app/v1"]
+    company = effective_company(company_from_answers(cli._questions(None), answers))
+    [boundary] = [b.id for b in check_requests(company, {"orders.yaml": specs[0]})
+                  if b.env == "dev"]
+    assert boundary == "acme-orders-dev"
+    for doc in specs:
         validate(doc, doc["schema"].partition("/")[0])
     for kind in ("request", "app"):
         assert f"](src/cloud_factory/data/schemas/{kind}.v1.json)" in text
+
+
+def shell_lines(file):
+    text = (REPO / file).read_text(encoding="utf-8")
+    return [line for block in re.findall(r"```sh\n(.*?)```", text, re.S)
+            for line in block.splitlines()]
+
+
+@pytest.mark.parametrize("file", ["README.md", "interview/README.md"])
+def test_no_documented_command_can_empty_a_file_when_it_fails(file):
+    for line in shell_lines(file):
+        assert not line.startswith("mv "), line
+        target = re.search(r"> (\S+)", line)
+        if target and not target[1].endswith("/main.tf.json"):  # Terraform refuses an empty one
+            assert f"> {target[1]} && mv {target[1]} " in line, line
+
+
+def test_the_readme_names_the_boundary_in_its_own_files():
+    lines = [line for line in shell_lines("README.md") if "--env" in line or " app " in line]
+    assert len(lines) == 4
+    for line in lines:
+        files = [word for word in line.split()
+                 if re.search(r"account|boundary|handoff|app", word)
+                 and re.search(r"[/.]", word) and not re.search(r"catalog|cloud_factory", word)]
+        assert files and all("acme-orders-dev" in word for word in files), line
 
 
 def test_the_published_files_are_the_companys(run, capsys):

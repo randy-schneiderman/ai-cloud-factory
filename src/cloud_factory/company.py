@@ -28,10 +28,10 @@ _STATE_NEEDS = {"aws": "region", "azure": "storage_account"}
 # because that is where a token would go.
 _HOST = r"[A-Za-z0-9][A-Za-z0-9.-]*"
 _USER = r"[A-Za-z0-9][A-Za-z0-9._-]*"
-_FOLDER = r"[A-Za-z0-9._~%+@-]+"
+_FOLDER = r"(?:[A-Za-z0-9._~+@-]|%[0-9A-Fa-f]{2})+"
 _SOURCE_URL = re.compile(
     rf"(https://|ssh://({_USER}@)?){_HOST}(:[0-9]+)?(/{_FOLDER})+"
-    rf"|{_USER}@{_HOST}:{_FOLDER}(/{_FOLDER})*")
+    rf"|{_USER}@{_HOST}:{_FOLDER}(/{_FOLDER})+")
 _LABEL_ADVICE = "use only lower-case letters, digits, hyphens and underscores, at most 63"
 
 
