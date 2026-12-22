@@ -108,7 +108,7 @@ def test_backend_values_are_written_as_they_are(handoff, company, approved):
     assert (app["bucket"], app["key"], app["region"]) == (
         "a${b}", "c%{d}/terraform.tfstate", "e${f}")
     company["factory_state"].update(bucket="a${b}")
-    factory = render_foundation(company, approved, TODAY, {})["terraform"]["backend"]["s3"]
+    factory = render_foundation(company, approved, {})["terraform"]["backend"]["s3"]
     assert factory["bucket"] == "a${b}"
 
 
@@ -120,7 +120,7 @@ def test_factory_roots_escape_every_block(company, boundaries, approved):
     approved = {name: replace(item, source_url=CODE) for name, item in approved.items()}
     boundary = replace(boundaries[0], app=CODE, region=CODE, team_repo=CODE,
                        owner_group=CODE, network={"id": CODE, "subnets": [CODE]})
-    docs = [render_foundation(company, approved, TODAY, {}),
+    docs = [render_foundation(company, approved, {}),
             render_account(company, boundary, {boundary.place: CODE}, approved, TODAY),
             render_boundary(company, boundary, {"cloud_id": CODE, "admin_role": CODE},
                             approved, TODAY)]
@@ -174,7 +174,8 @@ def test_app_providers(render_cloud, handoff):
         "region": "us-east-1", "allowed_account_ids": ["111122223333"],
         "default_tags": {"tags": render_cloud("aws")["module"]["api_postgres"]["context"]["tags"]}}}
     assert render_cloud("azure")["provider"] == {"azurerm": {
-        "features": {}, "use_oidc": True, "subscription_id": "sub-1"}}
+        "features": {}, "use_oidc": True, "storage_use_azuread": True,
+        "subscription_id": "sub-1"}}
     google = render_cloud("gcp")["provider"]["google"]
     assert set(google) == {"region", "project", "default_labels"}
 
@@ -231,7 +232,7 @@ def test_factory_module_inputs(company, boundaries, approved):
 def test_foundation_is_told_no_guardrails_or_access(company, approved):
     company["exceptions"] = [{"guardrail": "public_ip", "value": "allowed", "reason": "test",
                               "boundaries": ["acme-orders-dev"], "expires": "2026-12-22"}]
-    module = render_foundation(company, approved, TODAY, {})["module"]["foundation"]
+    module = render_foundation(company, approved, {})["module"]["foundation"]
     assert set(module) == {"source", "company", "starting_point", "org", "hierarchy",
                            "policies", "tags"}
     assert set(module["org"]) == {"root_id", "billing_id"}
@@ -265,7 +266,7 @@ def test_json_is_sorted_and_indented():
 
 def test_rendered_roots_share_nothing_with_the_arguments(company, approved):
     before = copy.deepcopy(company)
-    doc = render_foundation(company, approved, TODAY, {})
+    doc = render_foundation(company, approved, {})
     doc["module"]["foundation"]["hierarchy"].append("x")
     doc["module"]["foundation"]["org"]["root_id"] = "x"
     assert company == before
@@ -280,7 +281,7 @@ def test_boundary_place_must_have_an_id(company, boundaries, approved):
 def test_every_missing_value_is_reported_at_once(company, boundaries, approved):
     del company["factory_state"]["region"]
     missing_region = "factory_state.region: is required but missing"
-    assert problems_of(render_foundation, company, approved, TODAY, {}) == [missing_region]
+    assert problems_of(render_foundation, company, approved, {}) == [missing_region]
     assert problems_of(render_account, company, boundaries[0], {}, approved, TODAY) == [
         missing_region, "place_ids.workloads/nonprod: is required but missing"]
     assert problems_of(render_boundary, company, boundaries[0], {}, approved, TODAY) == [
@@ -307,7 +308,7 @@ def test_azure_state_needs_a_storage_account(make_company, approved):
     company = make_company("azure")
     del company["factory_state"]["storage_account"]
     assert "factory_state.storage_account: is required but missing" in problems_of(
-        render_foundation, company, approved, TODAY, {})
+        render_foundation, company, approved, {})
 
 
 def test_aws_app_state_needs_a_region(handoff, approved):
@@ -317,7 +318,7 @@ def test_aws_app_state_needs_a_region(handoff, approved):
 
 def test_factory_item_must_be_approved(company, approved):
     del approved["aws/foundation"]
-    assert problems_of(render_foundation, company, approved, TODAY, {}) == [
+    assert problems_of(render_foundation, company, approved, {}) == [
         "catalog.approved.aws/foundation: is required but missing"]
 
 
@@ -326,7 +327,7 @@ POLICY = {"name": "deny-root", "place": "workloads/prod", "file": "policies/deny
 
 def test_foundation_gets_each_policy_with_its_text(company, approved):
     company["policies"] = [dict(POLICY)]
-    doc = render_foundation(company, approved, TODAY, {"deny-root": '{"a": "${aws:x} %{y}"}'})
+    doc = render_foundation(company, approved, {"deny-root": '{"a": "${aws:x} %{y}"}'})
     assert doc["module"]["foundation"]["policies"] == [
         {"name": "deny-root", "place": "workloads/prod",
          "document": '{"a": "$${aws:x} %%{y}"}'}]
@@ -336,7 +337,7 @@ def test_foundation_gets_each_policy_with_its_text(company, approved):
 def test_every_policy_needs_its_document_and_no_other(company, approved):
     company["policies"] = [dict(POLICY)]
     del company["factory_state"]["region"]
-    assert problems_of(render_foundation, company, approved, TODAY, {"deny-rot": "{}"}) == [
+    assert problems_of(render_foundation, company, approved, {"deny-rot": "{}"}) == [
         "factory_state.region: is required but missing",
         "policy_documents.deny-root: is required but missing",
         "policy_documents.deny-rot: there is no policy of this name"]
@@ -434,3 +435,9 @@ def test_boundary_with_local_logs_gets_no_destination(company, boundaries, appro
     company["guardrails"]["audit_logs"] = "local"
     doc = render_boundary(company, boundaries[0], ACCOUNT, approved, TODAY)
     assert doc["module"]["boundary"]["log_destination"] is None
+
+
+@pytest.mark.parametrize("kind", ["foundation", "account", "boundary", "app"])
+def test_azure_never_signs_in_to_storage_with_shared_keys(kind, render_kind, render_cloud):
+    doc = render_cloud("azure") if kind == "app" else render_kind("azure", kind)
+    assert doc["provider"]["azurerm"]["storage_use_azuread"] is True

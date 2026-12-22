@@ -78,7 +78,8 @@ def _backend(cloud, state, folder, subscription_id=None):
 def _provider(cloud, region, tags, cloud_id=None, admin_role=None):
     """`cloud_id` ties the provider to one boundary; `admin_role` signs in to it, on aws."""
     if cloud == "azure":
-        provider = {"features": {}, "use_oidc": True}
+        # storage_use_azuread: shared keys may be denied, so storage is reached with Entra ID.
+        provider = {"features": {}, "use_oidc": True, "storage_use_azuread": True}
         if cloud_id is not None:
             provider["subscription_id"] = cloud_id
         return provider
@@ -174,7 +175,7 @@ def _deploy_subject(company, boundary):
             f":environment:{boundary.env}:job_workflow_ref:{workflow}")
 
 
-def render_foundation(company: dict, approved: dict[str, CatalogItem], today: date,
+def render_foundation(company: dict, approved: dict[str, CatalogItem],
                       policy_documents: dict[str, str]) -> dict:
     """The organization-wide root: the hierarchy and the company's own policies. Guardrails are
     applied to each boundary by `account`. `company` is the effective settings.

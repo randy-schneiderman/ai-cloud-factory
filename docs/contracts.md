@@ -38,12 +38,25 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 - A module may use that provider, `random` and `time`. Nothing else.
 - A module declares `required_providers` with its version limits. The root sets none.
 - A module has no `provider` or `backend` block.
+- The azurerm block sets `storage_use_azuread = true`: with `identity_keys` denied, storage
+  accounts refuse shared keys, so the provider reaches them with Entra ID. Identities that manage
+  blobs or queues need a data role for it.
 - aws and gcp apply the tags through `default_tags` and `default_labels`. azurerm has no such
   setting: azure modules set `tags` on each resource explicitly, and `location` from the
   boundary's `region`.
 - On gcp every tag is already a valid label: the factory rejects one that is not.
 - The azure and gcp foundation and account roots name no subscription or project. The pipeline's
   environment does.
+
+## First-time setup
+
+The company does this by hand, for both starting points, before the first run.
+
+- The factory's state bucket.
+- The storage behind `audit_log_destination`, when audit logs are central. On aws its bucket
+  policy lets CloudTrail write from the organization's accounts.
+- aws: enable, on the organization root, the policy types that `account` and `foundation` attach,
+  such as service control policies.
 
 ## Why `account` and `boundary` are separate
 
@@ -220,14 +233,44 @@ No stored keys. The identity accepts a GitHub OIDC token only when all of these 
 ### What it may do
 
 It can manage anything inside the boundary, including creating workload identities and granting
-them roles. It cannot change its own trust or rights, `admin_role`, the guardrails, or the state
-storage's settings. It can read and write state objects.
+them roles. It can read and write state objects. It **cannot change**:
+
+- its own trust or rights, or `admin_role`
+- the guardrails, or where audit logs go
+- the state storage's settings
+- the company's network: networks, subnets, peerings, routes and the network team's security
+  groups. It may join resources to the subnets and manage security groups it created
+
+Nor can it grant a workload identity a role that could change any of these.
 
 | Cloud | Usual mechanism | Author's choice |
 |---|---|---|
-| aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider and the state bucket's configuration; a permissions boundary that every role it creates must carry. The guardrail SCPs, which also protect the audit trail, are outside its reach | the exact policies |
-| azure | a custom role or `Contributor` on the subscription, which cannot write role assignments or policy; `Role Based Access Control Administrator` with a condition that bars privileged roles and its own principal; `Storage Blob Data Contributor` on the state container | how to stop `Contributor` changing the identity, its federated credential and the storage account. A read-only lock on their resource group does it, but must be lifted to update them |
-| gcp | named admin roles rather than `roles/owner`; a condition limiting the roles it may grant | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy |
+| aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider, the state bucket's configuration and the permissions boundary. The guardrail SCPs, which also protect the audit trail, are outside its reach. Shared subnets belong to the company's account, so it cannot change them | the exact policies |
+| azure | a custom role on the subscription (never plain `Contributor`), with the exclusions below; `Role Based Access Control Administrator` with a condition that allows only listed roles and bars its own principal; `Storage Blob Data Contributor` on the state container | how to stop it changing the identity, its federated credential and the storage account. A read-only lock on their resource group does it, but must be lifted to update them |
+| gcp | named admin roles, none of which can change log sinks or grant one that can, never `roles/owner` or `roles/editor`; a condition limiting the roles it may grant; on the host project only use of the subnets, so firewall rules stay with the company | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy |
+
+- aws: `boundary` creates the permissions boundary policy `factory-permissions-boundary`. The
+  deploy identity may only create roles that carry it, and solutions and blueprints attach it, by
+  that name, to every role they create.
+
+#### Azure custom role exclusions
+
+The role's `not_actions` hold at least:
+
+- `Microsoft.Authorization/*/write`, `Microsoft.Authorization/*/delete` and
+  `Microsoft.Authorization/elevateAccess/Action`
+- `Microsoft.Insights/diagnosticSettings/write` and `.../delete`. Teams cannot set diagnostic
+  settings on their own resources either
+- `write` and `delete` of `Microsoft.Network/virtualNetworks`, `virtualNetworks/subnets`,
+  `virtualNetworks/virtualNetworkPeerings`, `routeTables` and `routeTables/routes`
+
+`virtualNetworks/subnets/join/action` stays. A workload that must join a subnet, such as a
+cluster, gets a custom role made by `boundary` with only the join and read actions, not
+`Network Contributor`.
+
+Azure roles cannot tell who created a security group, so `networkSecurityGroups` stays allowed.
+The network team protects theirs with a read-only lock on their resource group, which the
+identity cannot remove. That joining still works under that lock is not yet proven live.
 
 ## Network
 
@@ -354,6 +397,8 @@ Each gets `context` and its own settings, as variables of the same names. Declar
   known when the spec is checked, so any rule about it must also be a variable `validation` in the
   module. Any setting can be wired unless locked, so give every rule a `validation`.
 - Every name in `outputs` must be an output of the module. Never output a secret.
+- aws: every IAM role an item creates carries the permissions boundary
+  `factory-permissions-boundary`, or the creation is refused.
 - `kubernetes-service` stops at the cloud side: the cluster, the workload identity and its binding
   to the namespace and service account named by the settings `namespace` and `service_account`.
   Objects inside the cluster are the app's job.

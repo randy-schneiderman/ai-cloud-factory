@@ -272,7 +272,7 @@ def render_kind(make_company, make_request):
             _catalog_item(kind, "solution", {}, cloud=cloud)
             for kind in ("foundation", "account", "boundary"))}
         if name == "foundation":
-            return render_foundation(company, approved, TODAY, {})
+            return render_foundation(company, approved, {})
         if name == "account":
             return render_account(company, boundary, {boundary.place: "place-1"}, approved,
                                   TODAY)
