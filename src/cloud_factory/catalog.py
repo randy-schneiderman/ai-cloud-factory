@@ -13,9 +13,11 @@ from .schemas import CLOUDS, ITEM_NAME, validate, value_problems
 # Folder -> tier, lowest tier first. An item may only use items of an earlier tier.
 _TIER_FOLDERS = {"modules": "module", "solutions": "solution", "blueprints": "blueprint"}
 _TIERS = list(_TIER_FOLDERS.values())
-# Terraform already gives these a meaning inside a module block, or the factory fills them in.
+# Terraform gives these a meaning of its own, or refuses them as variable names, or the factory
+# fills them in.
 _RESERVED_SETTINGS = ("source", "version", "providers", "count", "for_each", "depends_on",
-                      "context")
+                      "context", "lifecycle", "locals", "provider",
+                      "ignore_nested_deprecations")
 # Matched in full, like ITEM_NAME, so neither can be read by git as an option or lead out of the
 # item's folder.
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")

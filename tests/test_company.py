@@ -370,3 +370,80 @@ def test_a_broken_section_gives_no_follow_on_messages(company_doc, key, value):
     company_doc[key] = value
     found = problems(company_doc)
     assert len(found) == 1 and found[0].startswith(f"{key}: ")
+
+
+@pytest.mark.parametrize("url", [
+    "https://github.com/acme/catalog.git", "https://git.acme.example:8443/a/b",
+    "https://dev.azure.com/acme/My%20Project/_git/catalog", "https://git.acme.example/~me/c.git",
+    "ssh://git@github.com/acme/catalog.git", "ssh://git@git.acme.example:2222/acme/catalog.git",
+    "git@github.com:acme/catalog.git"])
+def test_catalog_addresses_that_can_be_pinned(url, company_doc):
+    company_doc["catalog"]["sources"][0]["url"] = url
+    assert effective_company(company_doc)["catalog"]["sources"][0]["url"] == url
+
+
+@pytest.mark.parametrize("url", [
+    "https://github.com/acme/c.git?ref=main", "https://github.com/acme/c.git#main",
+    "https://github.com/acme//c.git", "https://github.com//acme/c.git",
+    "https://github.com/acme/c.git/", "https://github.com", "https:///acme/c.git",
+    "https://github.com/acme/c .git", " https://github.com/acme/c.git",
+    "https://github.com/acme/c.git\n", "ext::sh -c true", "ext::true",
+    "git::https://github.com/acme/c.git", "https://github.com/a::b",
+    "https://s3cret@github.com/acme/c.git", "https://me:s3cret@github.com/acme/c.git",
+    "ssh://git:s3cret@github.com/acme/c.git", "git:s3cret@github.com:acme/c.git",
+    "https://github.com/acme/${s3cret}.git", "ssh://-oProxyCommand=x/acme/c.git",
+    "-u@github.com:acme/c.git", "git@github.com:acme//c.git", "git@github.com:/acme/c.git",
+    "git@github.com:acme/c.git?ref=x", "github.com/acme/c.git", "../catalog",
+    "file:///srv/catalog", "http://github.com/acme/c.git"])
+def test_catalog_addresses_that_cannot(url, company_doc):
+    company_doc["catalog"]["sources"][0]["url"] = url
+    assert problems(company_doc) == [
+        "catalog.sources[0].url: must be https://host/path, ssh://git@host/path or "
+        "git@host:org/repo.git, with nothing after the path and no password or token"]
+
+
+@pytest.mark.parametrize("cloud,setting", [("aws", "region"), ("azure", "storage_account")])
+def test_factory_state_needs_what_its_backend_needs(cloud, setting, company_doc):
+    company_doc["cloud"] = cloud
+    company_doc["factory_state"] = {"bucket": "tfstate", "prefix": ""}
+    if cloud != "aws":
+        del company_doc["org"]["account_email"]
+    assert problems(company_doc) == [f"factory_state.{setting}: is required but missing"]
+
+
+@pytest.mark.parametrize("state", ["x", None, {"bucket": "tfstate", "prefix": "", "region": ""}])
+def test_a_badly_written_state_is_reported_once(state, company_doc):
+    company_doc["factory_state"] = state
+    assert len(problems(company_doc)) == 1
+
+
+@pytest.mark.parametrize("name", FACTORY_ITEMS)
+@pytest.mark.parametrize("locked", [{"size": "small"}, {}])
+def test_factory_items_take_no_locked_settings(name, locked, company_doc):
+    company_doc["catalog"]["approved"] = {f"aws/{name}": {"locked": locked}}
+    assert problems(company_doc) == [
+        f"catalog.approved.aws/{name}.locked: the factory runs this item itself and it takes no "
+        "settings; remove locked"]
+
+
+@pytest.mark.parametrize("entry", ["Workloads/Prod", "workloads/prod/", "", 5, None])
+def test_a_bad_place_gives_no_follow_on_messages(entry, company_doc):
+    company_doc["hierarchy"] = ["platform", entry]
+    company_doc["policies"] = [{"name": "p", "place": "workloads/prod", "file": "p.json"}]
+    company_doc["iam"]["extra_access"] = [
+        {"group": "team-orders", "role": "reader", "place": "Workloads/Prod"}]
+    [problem] = problems(company_doc)
+    assert problem.startswith("hierarchy[1]: ")
+
+
+def test_an_empty_hierarchy_gives_no_follow_on_messages(company_doc):
+    company_doc["hierarchy"] = []
+    company_doc["policies"] = [{"name": "p", "place": "workloads/prod", "file": "p.json"}]
+    assert problems(company_doc) == ["hierarchy: must list at least one entry"]
+
+
+def test_a_repeated_place_does_not_hide_an_unknown_one(company_doc):
+    company_doc["hierarchy"] = ["platform", "platform"]
+    company_doc["policies"] = [{"name": "p", "place": "nowhere", "file": "p.json"}]
+    assert problems(company_doc) == ["hierarchy: lists the same entry twice",
+                                     "policies[0].place: nowhere is not in hierarchy"]

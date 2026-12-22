@@ -15,7 +15,7 @@ from .apps import Use
 from .boundaries import (Boundary, account_id_problems, boundary_id_problems, boundary_tags,
                          network_of, state_bucket_name)
 from .catalog import CatalogItem
-from .company import account_email, guardrails_for
+from .company import account_email, guardrails_for, state_problems
 from .errors import SpecError
 
 _REQUIRED_VERSION = ">= 1.11.0"  # S3 native state locking
@@ -26,8 +26,6 @@ _DEPLOY_WORKFLOW = ".github/workflows/app-deploy.yml"
 _ORG = ("root_id", "billing_id", "parent_id")
 _BACKENDS = {"aws": "s3", "azure": "azurerm", "gcp": "gcs"}
 _PROVIDERS = {"aws": "aws", "azure": "azurerm", "gcp": "google"}
-# Optional in the state schema, but the backend cannot do without them.
-_STATE_NEEDS = {"aws": "region", "azure": "storage_account"}
 # What every catalog item is told about the boundary it is used in.
 _CONTEXT = ("boundary", "naming", "tags", "network", "guardrails")
 
@@ -49,11 +47,6 @@ def _reference(module, output):
 
 def _missing(path):
     return f"{path}: is required but missing"
-
-
-def state_problems(cloud, state, path):
-    needed = _STATE_NEEDS.get(cloud)
-    return [] if needed is None or state.get(needed) else [_missing(f"{path}.{needed}")]
 
 
 def _backend(cloud, state, folder, subscription_id=None):

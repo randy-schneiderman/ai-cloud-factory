@@ -54,6 +54,13 @@ def test_source_is_pinned(app_tf):
         "git::https://example.com/catalog.git//aws/solutions/api-postgres?ref=aws/api-postgres/v1.2.0")
 
 
+def test_git_address_is_pinned_too(handoff, approved):
+    item = replace(approved["aws/api-postgres"], source_url="git@example.com:acme/catalog.git")
+    source = render_app(handoff, [Use("api", item, {})])["module"]["api"]["source"]
+    assert source == ("git::git@example.com:acme/catalog.git//aws/solutions/api-postgres"
+                      "?ref=aws/api-postgres/v1.2.0")
+
+
 @pytest.mark.parametrize("given,written", [(CODE, WRITTEN),
                                            ("%{ if true }", "%%{ if true }"), ("$5", "$5"),
                                            ("$${a}", "$$${a}")])

@@ -146,7 +146,8 @@ def test_used_item_must_be_in_the_catalog(catalog_repo):
 
 
 @pytest.mark.parametrize("name", ["source", "version", "providers", "count", "for_each",
-                                  "depends_on", "context"])
+                                  "depends_on", "context", "lifecycle", "locals",
+                                  "provider", "ignore_nested_deprecations"])
 def test_reserved_setting_names_rejected(name, catalog_repo):
     catalog_repo.release(API, "1.0.0", settings=settings(properties={name: {"type": "string"}}))
     with pytest.raises(SpecError, match=name):

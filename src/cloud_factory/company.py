@@ -10,7 +10,7 @@ from jsonschema import Draft202012Validator
 from . import __version__
 from .documents import parse_yaml
 from .errors import SpecError
-from .schemas import CLOUDS, load_schema, validate
+from .schemas import CLOUDS, load_schema, validate, value_problems
 
 # What a naming.resource pattern may be filled with. {resource} must be one of them.
 _RESOURCE_PLACEHOLDERS = ("org", "app", "env", "resource")
@@ -21,6 +21,17 @@ _EXAMPLE_ITEMS = ("api-postgres", "vm-backup", "kubernetes-service", "data-landi
 # Tags are written as labels on gcp, which allows less than the other clouds.
 _LABEL_NAME = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 _LABEL_VALUE = re.compile(r"[a-z0-9_-]{0,63}")
+# Optional in the state schema, but the backend cannot do without them.
+_STATE_NEEDS = {"aws": "region", "azure": "storage_account"}
+# The addresses of a catalog that Terraform and git both read as one plain repository, also once
+# `git::` is put in front and `//<folder>?ref=<tag>` behind. An https address has no user name,
+# because that is where a token would go.
+_HOST = r"[A-Za-z0-9][A-Za-z0-9.-]*"
+_USER = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_FOLDER = r"[A-Za-z0-9._~%+@-]+"
+_SOURCE_URL = re.compile(
+    rf"(https://|ssh://({_USER}@)?){_HOST}(:[0-9]+)?(/{_FOLDER})+"
+    rf"|{_USER}@{_HOST}:{_FOLDER}(/{_FOLDER})*")
 _LABEL_ADVICE = "use only lower-case letters, digits, hyphens and underscores, at most 63"
 
 
@@ -127,8 +138,17 @@ def _exception_problems(exceptions):
     return problems
 
 
+def _known_places(hierarchy):
+    """The places of the hierarchy, or None if one is badly written: a setting that names a
+    missing place may then mean that one."""
+    if not (isinstance(hierarchy, list) and hierarchy):
+        return None
+    place = load_schema("company")["properties"]["hierarchy"]["items"]
+    return None if any(value_problems(entry, place, []) for entry in hierarchy) else hierarchy
+
+
 def _place_problems(path, entries, hierarchy):
-    if not isinstance(hierarchy, list):
+    if hierarchy is None:
         return []
     return [f"{path}[{index}].place: {entry['place']} is not in hierarchy"
             for index, entry in _entries(entries)
@@ -148,6 +168,14 @@ def _repeated_name_problems(path, entries):
     return problems
 
 
+def _source_url_problems(sources):
+    """The address itself is never shown, because it may hold a password."""
+    return [f"catalog.sources[{index}].url: must be https://host/path, ssh://git@host/path or "
+            "git@host:org/repo.git, with nothing after the path and no password or token"
+            for index, source in _entries(sources)
+            if isinstance(source.get("url"), str) and not _SOURCE_URL.fullmatch(source["url"])]
+
+
 def _approval_problems(catalog, company_cloud):
     """Each approved item must be for the company's cloud and come from a listed source."""
     sources = catalog.get("sources")
@@ -156,16 +184,28 @@ def _approval_problems(catalog, company_cloud):
         found = [source.get("name") for _, source in _entries(sources)]
         if len(found) == len(sources) and all(isinstance(name, str) for name in found):
             names = set(found)
+    factory_items = {f"{company_cloud}/{name}" for name in FACTORY_ITEMS}
     problems = []
     for item, approval in _map(catalog.get("approved")).items():
         cloud = item.split("/")[0]
         if company_cloud in CLOUDS and cloud in CLOUDS and cloud != company_cloud:
             problems.append(f"catalog.approved.{item}: is a {cloud} item, "
                             f"but the company's cloud is {company_cloud}")
+        if item in factory_items and "locked" in _map(approval):
+            problems.append(f"catalog.approved.{item}.locked: the factory runs this item itself "
+                            "and it takes no settings; remove locked")
         source = _map(approval).get("source")
         if names is not None and isinstance(source, str) and source not in names:
             problems.append(f"catalog.approved.{item}.source: {source} is not in catalog.sources")
     return problems
+
+
+def state_problems(cloud: str, state: dict, path: str) -> list[str]:
+    """What the backend of `cloud` cannot do without and `state` does not say."""
+    needed = _STATE_NEEDS.get(cloud)
+    if needed is None or state.get(needed):
+        return []
+    return [f"{path}.{needed}: is required but missing"]
 
 
 def label_problems(cloud: str, tags: dict) -> list[str]:
@@ -251,17 +291,21 @@ def _resource_naming_problems(naming):
 
 def _reference_problems(company):
     """Problems with names that point at something else in the settings."""
-    hierarchy = company.get("hierarchy")
+    hierarchy = _known_places(company.get("hierarchy"))
     catalog = _map(company.get("catalog"))
     iam = _map(company.get("iam"))
     extra_access = iam.get("extra_access")
+    state = company.get("factory_state")
     return (_place_problems("iam.extra_access", extra_access, hierarchy)
             + _group_problems(iam)
             + _log_destination_problems(company)
             + _account_email_problems(company)
+            + (state_problems(company.get("cloud"), state, "factory_state")
+               if isinstance(state, dict) else [])
             + _resource_naming_problems(_map(company.get("naming")))
             + _place_problems("policies", company.get("policies"), hierarchy)
             + _repeated_name_problems("catalog.sources", catalog.get("sources"))
+            + _source_url_problems(catalog.get("sources"))
             + _repeated_name_problems("networks", company.get("networks"))
             + _repeated_name_problems("policies", company.get("policies"))
             + _approval_problems(catalog, company.get("cloud"))

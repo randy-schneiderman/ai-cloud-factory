@@ -5,7 +5,6 @@ import re
 from . import __version__
 from .company import combine, effective_company, load_defaults
 from .errors import SpecError
-from .render import state_problems
 from .schemas import CLOUDS
 
 _ABSENT = object()
@@ -76,24 +75,6 @@ def _defaults_for(spec):
     return load_defaults(cloud) if cloud else {}
 
 
-def _spec_problems(spec):
-    """Everything wrong with a company spec."""
-    try:
-        effective_company(spec)
-        problems = []
-    except SpecError as error:
-        problems = error.problems
-    # Not required by the schema, but no root can be rendered without it. A state that is
-    # missing or badly written has already been reported.
-    state = spec.get("factory_state")
-    if _cloud_of(spec) and isinstance(state, dict):
-        reported = {problem.split(": ", 1)[0] for problem in problems}
-        problems += [problem
-                     for problem in state_problems(spec["cloud"], state, "factory_state")
-                     if problem.split(": ", 1)[0] not in reported]
-    return problems
-
-
 def _unmet(question, spec):
     """The `only_if` of a question that does not hold for `spec`, or None.
 
@@ -161,7 +142,10 @@ def company_from_answers(questions: list[dict], answers: dict,
 
     spec = _apply(start, applicable, _defaults_for(draft))
     _drop_inapplicable(questions, spec)
-    problems += _spec_problems(spec)
+    try:
+        effective_company(spec)
+    except SpecError as error:
+        problems += error.problems
     if problems:
         raise SpecError(problems)
     return spec

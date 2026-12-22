@@ -523,10 +523,8 @@ All are required. No others are allowed.
 
 ### Reserved setting names
 
-`source`, `version`, `providers`, `count`, `for_each`, `depends_on`, `context`
-
-Terraform also refuses these as variable names, so do not use them either: lifecycle, locals,
-provider, ignore_nested_deprecations.
+`source`, `version`, `providers`, `count`, `for_each`, `depends_on`, `context`, `lifecycle`,
+`locals`, `provider`, `ignore_nested_deprecations`
 
 ### Keywords allowed at the top of `settings`
 
