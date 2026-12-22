@@ -414,7 +414,7 @@ def _parser():
     added.add_argument("--summary", action="store_true",
                        help="show what the spec changes, for its reviewers, instead of the spec")
     added = command("detect", _run_detect,
-                    "read what a cloud already has and suggest answers; changes nothing")
+                    "read what a cloud already has and suggest answers; changes no setting")
     added.add_argument("cloud", choices=CLOUDS)
     added = command("requests", _run_requests, "check all requests together")
     added.add_argument("spec")
