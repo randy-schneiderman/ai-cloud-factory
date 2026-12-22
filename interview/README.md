@@ -91,6 +91,15 @@ run it again.
 setting as a whole, so give the complete list or map. An unanswered one stays as it is. An answer
 equal to the default removes the setting from the file. Comments in the old file are not kept.
 
+- **To remove a setting**, answer `null`, such as `state_resource_group: null`. The default then
+  applies again, if there is one; if the setting is required, it is reported as missing. An answer
+  with nothing after the colon is `null` too, so leave the line out to keep a setting.
+- A setting that no longer applies is removed by itself, such as `org.parent_id` when
+  `starting_point` changes to `new`.
+- **A spec's cloud never changes**, because existing boundaries depend on it. A company with two
+  clouds keeps one spec per cloud, each in its own folder, with its own interview.
+- `factory_version` is kept as it is; upgrading to a newer factory is a separate step.
+
 ## Finishing
 
 1. Show the person the summary and ask whether it is right.
@@ -108,6 +117,7 @@ them against the cloud's current documentation, and mark any you could not try a
 
 | What must exist | Cloud | Details |
 |---|---|---|
+| The factory's own identities, one to plan and one to apply, created with the command line | all | [The factory's identity](../docs/contracts.md#the-factorys-identity) |
 | The storage for the factory's own state, as named in `factory_state`, with old and deleted state recoverable | all | [State recovery](../docs/contracts.md#state-recovery) |
 | The storage behind `org.audit_log_destination`, when audit logs are central (for the company or for any exception) | all | [Audit logs](../docs/contracts.md#audit-logs) |
 | A bucket policy on it that lets CloudTrail write from the organization's accounts | aws | [Audit logs](../docs/contracts.md#audit-logs) |

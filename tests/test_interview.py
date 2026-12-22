@@ -218,7 +218,8 @@ def test_summary_names_each_exception(questions, answers):
 
 
 def test_summary_without_exceptions(existing_spec):
-    assert "## Exceptions to guardrails\n\nNone." in summary(existing_spec)
+    assert ("## Exceptions to guardrails\n\nAn exception stops applying after its expiry date."
+            "\n\nNone.") in summary(existing_spec)
 
 
 def test_summary_ignores_settings_equal_to_the_default(existing_spec):
@@ -237,7 +238,7 @@ def test_summary_keeps_spec_text_out_of_the_markdown(existing_spec):
     assert [line for line in lines if line.startswith("#")] == [
         "# Company spec: `acme` on `aws`", "## Changed from the defaults",
         "## Settings that have no default", "## Exceptions to guardrails"]
-    assert all(not line or line.lstrip().startswith(("#", "- ", "Everything", "None."))
+    assert all(not line or line.lstrip().startswith(("#", "- ", "Everything", "An exception", "None."))
                for line in lines)
     assert "- `platform_team.discuss`: ```x\\n\\n## Exceptions to guardrails\\n\\nNone." \
            "\\u2028<b>`` ` y```" in lines
@@ -254,3 +255,119 @@ def test_summary_gives_each_list_entry_its_own_line(existing_spec):
     assert lines[start + 1:start + 3] == [
         "  - `group`: `platform-team`, `role`: `auditor`, `place`: `platform`",
         "  - `group`: `team-orders`, `role`: `reader`, `place`: `workloads/prod`"]
+
+
+# ---- reruns ----
+
+@pytest.mark.parametrize("first, other", [("aws-new", "gcp"), ("gcp-new", "aws"),
+                                          ("azure-new", "aws"), ("aws-new", "azure")])
+def test_the_cloud_never_changes(first, other, questions, answers):
+    existing = company_from_answers(questions, answers(first))
+    found = problems(questions, answers(f"{other}-new"), existing)
+    assert len(found) == 1 and found[0].startswith("cloud: ")
+    assert "new company spec" in found[0]
+
+
+def test_the_cloud_alone_cannot_change_either(questions, existing_spec):
+    for given in ({"cloud": "gcp"}, {"cloud": None}, {"cloud": "oracle"}):
+        found = problems(questions, given, existing_spec)
+        assert len(found) == 1 and found[0].startswith("cloud: ")
+
+
+def test_repeating_the_cloud_is_fine(questions, existing_spec):
+    assert company_from_answers(questions, {"cloud": "aws"}, existing_spec) == existing_spec
+
+
+@pytest.mark.parametrize("sample_name, question, section, key", [
+    ("azure-new", "state_resource_group", "factory_state", "resource_group"),
+    ("azure-existing", "audit_log_destination", "org", "audit_log_destination"),
+])
+def test_null_removes_an_optional_setting(sample_name, question, section, key, questions,
+                                          answers):
+    given = answers(sample_name)
+    given.setdefault(question, "/subscriptions/s/x")
+    existing = company_from_answers(questions, given)
+    assert key in existing[section]
+    spec = company_from_answers(questions, {question: None}, existing)
+    assert key not in spec[section]
+    assert key in existing[section]
+
+
+def test_null_restores_the_default(questions, existing_spec):
+    existing_spec["guardrails"]["public_ip"] = "allowed"
+    spec = company_from_answers(questions, {"public_ip": None}, existing_spec)
+    assert "public_ip" not in spec["guardrails"]
+
+
+def test_null_on_a_required_setting_reports_it_missing(questions, existing_spec):
+    assert problems(questions, {"discuss": None}, existing_spec) == [
+        "platform_team.discuss: is required but missing"]
+
+
+def test_null_removes_the_parent_of_a_new_organization(questions, existing_spec):
+    existing_spec["org"]["parent_id"] = "ou-ab12-11111111"
+    spec = company_from_answers(questions, {"parent_id": None}, existing_spec)
+    assert "parent_id" not in spec["org"]
+
+
+def test_leaving_an_existing_organization_drops_its_parent(questions, answers):
+    existing = company_from_answers(questions, answers("aws-existing"))
+    spec = company_from_answers(questions, {"starting_point": "new"}, existing)
+    assert "starting_point" not in spec and "parent_id" not in spec["org"]
+
+
+def test_dropping_repeats_until_nothing_changes():
+    questions = [
+        {"id": "start", "writes": "starting_point"},
+        # Listed before the setting it depends on, so one pass is not enough.
+        {"id": "repo", "writes": "mirror.factory_repo", "only_if": {"org.parent_id": "p"}},
+        {"id": "parent", "writes": "org.parent_id",
+         "only_if": {"starting_point": "existing"}},
+    ]
+    existing = load_yaml(ANSWERS.parent / "valid" / "company.yaml")
+    existing["starting_point"] = "existing"
+    existing["org"]["parent_id"] = "p"
+    found = problems(questions, {"start": "new"}, existing)
+    assert "mirror: is required but missing" in found or \
+        "mirror.factory_repo: is required but missing" in found
+
+
+def test_an_answer_that_does_not_apply_is_still_an_error(questions, answers):
+    existing = company_from_answers(questions, answers("aws-existing"))
+    found = problems(questions, {"starting_point": "new", "parent_id": "ou-ab12-11111111"},
+                     existing)
+    assert len(found) == 1 and found[0].startswith("parent_id: does not apply")
+
+
+def test_an_invalid_cloud_is_the_only_cloud_message(questions, answers):
+    found = problems(questions, {**answers("aws-new"), "cloud": "oracle"})
+    assert found == ["cloud: must be one of: azure, aws, gcp"]
+
+
+def test_exceptions_are_asked_after_what_they_change(questions):
+    ids = [question["id"] for question in questions]
+    for earlier in ("policies", "audit_log_destination", "resource_naming", "allowed_regions"):
+        assert ids.index(earlier) < ids.index("exceptions")
+
+
+# ---- what the summary says ----
+
+def test_summary_shows_a_locked_false(existing_spec):
+    existing_spec["catalog"]["approved"] = {
+        "aws/api-postgres": {"locked": {"public_endpoint": False}}, "aws/vm-backup": False}
+    text = summary(existing_spec)
+    assert "`catalog.approved.aws/api-postgres.locked.public_endpoint`: `false`" in text
+    assert text.count("no longer approved") == 1
+    assert "- `aws/vm-backup`: no longer approved" in text
+
+
+def test_summary_leaves_out_an_empty_map_that_has_a_default(existing_spec):
+    existing_spec["naming"] = {}
+    existing_spec["catalog"]["approved"] = {}
+    text = summary(existing_spec)
+    assert "naming" not in text and "approved" not in text
+
+
+def test_summary_writes_empty_text_as_a_word(existing_spec):
+    existing_spec["factory_state"]["prefix"] = ""
+    assert "- `factory_state.prefix`: empty" in summary(existing_spec).splitlines()

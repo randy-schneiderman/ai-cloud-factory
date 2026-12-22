@@ -350,3 +350,30 @@ def test_account_email_is_only_for_aws(cloud, company_doc):
     company_doc["cloud"] = cloud
     company_doc["catalog"].pop("approved", None)
     assert "org.account_email: is only for aws; remove it" in problems(company_doc)
+
+
+@pytest.mark.parametrize("pattern, fault", [
+    ("{org}-{app}", "must contain {resource}"),
+    ("{org}-{team}-{resource}", "{team} is not a placeholder"),
+])
+def test_resource_naming_placeholders(company_doc, pattern, fault):
+    company_doc["naming"] = {"resource": pattern}
+    assert problems(company_doc) == [
+        f"naming.resource: {fault}; use only {{org}}, {{app}}, {{env}} and {{resource}}"]
+
+
+def test_every_stage_reports_its_problems_at_once(company_doc):
+    company_doc["company"] = "Acme Corp"
+    del company_doc["platform_team"]["discuss"]
+    del company_doc["org"]["account_email"]
+    found = "\n".join(problems(company_doc))
+    for expected in ("company:", "platform_team.discuss:", "org.account_email:"):
+        assert expected in found
+
+
+@pytest.mark.parametrize("key", ["org", "catalog", "iam", "guardrails", "naming", "tags"])
+@pytest.mark.parametrize("value", ["x", None, [1]])
+def test_a_broken_section_gives_no_follow_on_messages(company_doc, key, value):
+    company_doc[key] = value
+    found = problems(company_doc)
+    assert len(found) == 1 and found[0].startswith(f"{key}: ")

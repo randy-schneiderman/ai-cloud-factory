@@ -53,11 +53,24 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 
 The company does this by hand, for both starting points, before the first run.
 
+- The factory's own identity, created with the command line. See
+  [The factory's identity](#the-factorys-identity).
 - The factory's state bucket.
 - The storage behind `audit_log_destination`, when audit logs are central. On aws its bucket
   policy lets CloudTrail write from the organization's accounts.
 - aws: enable, on the organization root, the policy types that `account` and `foundation` attach,
   such as service control policies.
+
+### The factory's identity
+
+It has the largest blast radius in the design.
+
+- Two separate identities: one for planning, which is read-only, and one for applying.
+- Applying works only from the protected main branch of the company repo, after platform
+  approval.
+- Rights are limited to the factory's branch where the cloud allows it. aws creates accounts at
+  organization level, so that right cannot be limited to a branch.
+- Agents never hold it.
 
 ## Why `account` and `boundary` are separate
 

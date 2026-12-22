@@ -3,10 +3,9 @@ import copy
 import re
 
 from . import __version__
-from .company import _combine, _reference_problems, effective_company, load_defaults
+from .company import combine, effective_company, load_defaults
 from .errors import SpecError
 from .render import state_problems
-from .schemas import validate
 
 _CLOUDS = ("azure", "aws", "gcp")
 _ABSENT = object()
@@ -51,11 +50,15 @@ def _difference(answer, default):
 
 
 def _apply(existing, given, defaults):
-    """The existing spec with the `given` (question, answer) pairs applied to it."""
+    """The existing spec with the `given` (question, answer) pairs applied to it.
+
+    A null answer removes the setting.
+    """
     spec = copy.deepcopy(existing)
     for question, answer in given:
         keys = question["writes"].split(".")
-        value = _difference(answer, _get(defaults, question["writes"]))
+        value = (_ABSENT if answer is None
+                 else _difference(answer, _get(defaults, question["writes"])))
         if value is _ABSENT:
             _remove(spec, keys)
         else:
@@ -74,40 +77,58 @@ def _defaults_for(spec):
 
 
 def _spec_problems(spec):
-    """Everything wrong with a company spec, what is still missing included."""
+    """Everything wrong with a company spec."""
     try:
         effective_company(spec)
         problems = []
     except SpecError as error:
         problems = error.problems
-    cloud = _cloud_of(spec)
-    if cloud is None:
-        return problems
-    # A badly written value stops effective_company before it looks for missing settings.
-    combined = _combine(load_defaults(cloud), copy.deepcopy(spec))
-    approved = combined["catalog"].get("approved") if isinstance(
-        combined["catalog"], dict) else None
-    if isinstance(approved, dict):
-        combined["catalog"]["approved"] = {
-            item: approval for item, approval in approved.items() if approval is not False}
-    try:
-        validate(combined, "effective")
-    except SpecError as error:
-        problems += error.problems
-    problems += _reference_problems(combined)
-    # Not required by the schema, but no root can be rendered without it.
-    state = combined.get("factory_state")
-    if isinstance(state, dict):
-        problems += state_problems(cloud, state, "factory_state")
-    return list(dict.fromkeys(problems))
+    # Not required by the schema, but no root can be rendered without it. A state that is
+    # missing or badly written has already been reported.
+    state = spec.get("factory_state")
+    if _cloud_of(spec) and isinstance(state, dict):
+        reported = {problem.split(": ", 1)[0] for problem in problems}
+        problems += [problem
+                     for problem in state_problems(spec["cloud"], state, "factory_state")
+                     if problem.split(": ", 1)[0] not in reported]
+    return problems
+
+
+def _unmet(question, spec):
+    """The `only_if` of a question that does not hold for `spec`, or None.
+
+    With no valid cloud there are no defaults and nothing to say about the cloud, so a
+    condition on it is left alone.
+    """
+    condition = question.get("only_if", {})
+    if "cloud" in condition and _cloud_of(spec) is None:
+        return None
+    effective = combine(_defaults_for(spec), spec)
+    if all(_get(effective, path) == value for path, value in condition.items()):
+        return None
+    return condition
+
+
+def _drop_inapplicable(questions, spec):
+    """Remove settings whose question no longer applies. One removal can stop another
+    setting from applying, so go on until nothing changes."""
+    changed = True
+    while changed:
+        changed = False
+        for question in questions:
+            if _get(spec, question["writes"]) is not _ABSENT and _unmet(question, spec):
+                _remove(spec, question["writes"].split("."))
+                changed = True
 
 
 def company_from_answers(questions: list[dict], answers: dict,
                          existing: dict | None = None) -> dict:
     """The company spec that `answers` give, holding only what differs from the defaults.
 
-    `answers` maps question IDs to values. With `existing`, answered settings replace what is
-    there and the rest stays. Neither argument is changed. Raises SpecError with every problem.
+    `answers` maps question IDs to values; null removes the setting. With `existing`, answered
+    settings replace what is there and the rest stays, apart from settings that no longer apply.
+    The cloud of an existing spec cannot change. Neither argument is changed. Raises SpecError
+    with every problem.
     """
     existing = existing or {}
     ids = {question["id"] for question in questions}
@@ -115,23 +136,31 @@ def company_from_answers(questions: list[dict], answers: dict,
                 for name in answers if name not in ids]
     given = [(question, answers[question["id"]])
              for question in questions if question["id"] in answers]
-    start = {"schema": "company/v1", "factory_version": __version__, **existing}
 
+    cloud = _cloud_of(existing)
+    if cloud and any(question["writes"] == "cloud" and answer != cloud
+                     for question, answer in given):
+        # Everything else would be judged against the wrong cloud, so stop here.
+        raise SpecError(problems + [
+            f"cloud: this spec is for {cloud} and its cloud cannot change, because existing "
+            "boundaries depend on it; start a new company spec for the other cloud"])
+
+    start = {"schema": "company/v1", "factory_version": __version__, **existing}
     # `only_if` looks at the spec being built, so build it once with every answer.
     draft = _apply(start, given, {})
-    defaults = _defaults_for(draft)
-    effective = _combine(defaults, draft)
     applicable = []
     for question, answer in given:
-        condition = question.get("only_if", {})
-        if all(_get(effective, path) == value for path, value in condition.items()):
-            applicable.append((question, answer))
-        else:
+        # A null answer writes nothing, so it is welcome where the question does not apply.
+        condition = None if answer is None else _unmet(question, draft)
+        if condition:
             needs = " and ".join(f"{path} is {value}" for path, value in condition.items())
             problems.append(f"{question['id']}: does not apply here, only when {needs}; "
                             "remove the answer")
+        else:
+            applicable.append((question, answer))
 
-    spec = _apply(start, applicable, defaults)
+    spec = _apply(start, applicable, _defaults_for(draft))
+    _drop_inapplicable(questions, spec)
     problems += _spec_problems(spec)
     if problems:
         raise SpecError(problems)
@@ -142,12 +171,14 @@ def company_from_answers(questions: list[dict], answers: dict,
 
 def _code(value):
     """Text from a spec as one inline code span, which Markdown does not read into."""
+    if value == "":
+        return "empty"
     text = "".join(char if char.isprintable() else repr(char)[1:-1] for char in str(value))
     fence = "`"
     while fence in re.findall("`+", text):
         fence += "`"
     # Renderers drop one space at each end, which keeps a backtick apart from the fence.
-    pad = " " if not text or text[0] in "` " or text[-1] in "` " else ""
+    pad = " " if text[0] in "` " or text[-1] in "` " else ""
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
@@ -176,7 +207,8 @@ def _walk(spec, defaults, path=""):
     for key, value in spec.items():
         where = f"{path}.{key}" if path else key
         default = defaults.get(key, _ABSENT)
-        if isinstance(value, dict) and value:
+        if isinstance(value, dict) and (value or isinstance(default, dict)):
+            # An empty map adds nothing to a default one.
             yield from _walk(value, default if isinstance(default, dict) else {}, where)
         elif value != default:
             yield where, value, default
@@ -195,10 +227,11 @@ def summary(company_spec: dict) -> str:
     changed, own = [], []
     shown_above = ("schema", "factory_version", "company", "cloud", "exceptions")
     settings = {key: value for key, value in company_spec.items() if key not in shown_above}
+    approvals = company_spec.get("catalog", {}).get("approved", {})
     for path, value, default in _walk(settings, defaults):
-        if path.startswith("catalog.approved.") and value is False:
-            changed.append(f"- {_code(path.removeprefix('catalog.approved.'))}: "
-                           "no longer approved")
+        item = path.removeprefix("catalog.approved.")
+        if item != path and approvals.get(item) is False:
+            changed.append(f"- {_code(item)}: no longer approved")
         else:
             (own if default is _ABSENT else changed).extend(
                 _setting_lines(path, value, default))
@@ -208,8 +241,10 @@ def summary(company_spec: dict) -> str:
              f"{_code(company_spec['cloud'])}", "",
              f"Everything not listed here keeps the default of factory version "
              f"{_code(company_spec['factory_version'])}.", ""]
-    for title, body in (("Changed from the defaults", changed),
-                        ("Settings that have no default", own),
-                        ("Exceptions to guardrails", exceptions)):
-        lines += [f"## {title}", "", *(body or ["None."]), ""]
+    for title, note, body in (
+            ("Changed from the defaults", [], changed),
+            ("Settings that have no default", [], own),
+            ("Exceptions to guardrails",
+             ["An exception stops applying after its expiry date.", ""], exceptions)):
+        lines += [f"## {title}", "", *note, *(body or ["None."]), ""]
     return "\n".join(lines)

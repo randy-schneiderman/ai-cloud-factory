@@ -173,16 +173,6 @@ questions:
     why: The factory applies them next to its own guardrails.
     writes: policies
 
-  - id: exceptions
-    topic: policies
-    ask: >-
-      Does any boundary need an exception to a guardrail? Each entry needs the guardrail, the
-      value, the exact boundary names, a reason and an expiry date, such as
-      [{guardrail: public_ip, value: allowed, boundaries: [acme-orders-dev], reason: partner
-      test, expires: 2027-01-31}].
-    why: An exception is granted only here, by the platform team, and ends on its expiry date.
-    writes: exceptions
-
   - id: public_ip
     topic: security
     ask: "May resources have public IP addresses? Answer denied or allowed."
@@ -245,7 +235,7 @@ questions:
     topic: naming
     ask: >-
       How should resources inside a boundary be named? The pattern may use {org}, {app}, {env}
-      and {resource}.
+      and {resource}, and must contain {resource}.
     why: Catalog items name what they create with it.
     writes: naming.resource
 
@@ -273,6 +263,16 @@ questions:
       azure: such as [eastus]. gcp: such as [us-east1].
     why: Resources anywhere else are refused. There is no default, so this must be answered.
     writes: guardrails.allowed_regions
+
+  - id: exceptions
+    topic: policies
+    ask: >-
+      Does any boundary need an exception to a guardrail? Each entry needs the guardrail, the
+      value, the exact boundary names, a reason and an expiry date, such as
+      [{guardrail: public_ip, value: allowed, boundaries: [acme-orders-dev], reason: partner
+      test, expires: 2027-01-31}].
+    why: An exception is granted only here, by the platform team, and ends on its expiry date.
+    writes: exceptions
 
   - id: networks
     topic: networks

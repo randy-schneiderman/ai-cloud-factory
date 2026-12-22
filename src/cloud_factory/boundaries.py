@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from .company import account_email, guardrails_for, label_problems
+from .company import account_email, guardrails_for, label_problems, placeholder_problems
 from .errors import SpecError
 from .schemas import validate
 
@@ -43,9 +43,7 @@ def network_of(boundary: Boundary) -> dict | None:
 
 def _pattern_problems(pattern):
     """Problems that would spoil every ID the naming pattern makes."""
-    problems = [f"naming.boundary: {{{name}}} is not a placeholder; "
-                "use only {org}, {app} and {env}"
-                for name in re.findall(r"\{([^{}]*)\}", pattern) if name not in _PLACEHOLDERS]
+    problems = placeholder_problems("naming.boundary", pattern, _PLACEHOLDERS)
     literal = re.sub(r"\{[^{}]*\}", "", pattern)
     if not re.fullmatch(r"[a-z0-9-]*", literal):
         problems.append(f"naming.boundary: {pattern} makes boundary IDs with characters other "

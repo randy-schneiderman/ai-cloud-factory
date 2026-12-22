@@ -13,6 +13,8 @@ from .errors import SpecError
 from .schemas import validate
 
 _CLOUDS = ("azure", "aws", "gcp")
+# What a naming.resource pattern may be filled with. {resource} must be one of them.
+_RESOURCE_PLACEHOLDERS = ("org", "app", "env", "resource")
 # Items the factory itself runs, so a company cannot un-approve them.
 _FACTORY_ITEMS = ("foundation", "account", "boundary")
 _EXAMPLE_ITEMS = ("api-postgres", "vm-backup", "kubernetes-service", "data-landing-zone",
@@ -38,12 +40,12 @@ def load_defaults(cloud: str) -> dict:
     return defaults
 
 
-def _combine(base, changes):
+def combine(base, changes):
     """Maps combine key by key; anything else, lists included, is replaced."""
     if isinstance(base, dict) and isinstance(changes, dict):
         combined = dict(base)
         for key, value in changes.items():
-            combined[key] = _combine(base[key], value) if key in base else value
+            combined[key] = combine(base[key], value) if key in base else value
         return combined
     return changes
 
@@ -64,7 +66,7 @@ def _remove_unapproved(approved, overrides, default_items):
     """Drop items the company set to `false`; report the ones that cannot be dropped."""
     factory_items = {f"{overrides['cloud']}/{name}" for name in _FACTORY_ITEMS}
     problems = []
-    for item, value in overrides.get("catalog", {}).get("approved", {}).items():
+    for item, value in _map(_map(overrides.get("catalog")).get("approved")).items():
         if value is not False:
             continue
         if item in factory_items:
@@ -233,6 +235,25 @@ def account_email(company: dict, boundary_id: str) -> str | None:
     return company["org"]["account_email"].replace("{boundary}", boundary_id)
 
 
+def placeholder_problems(setting, pattern, placeholders):
+    """A problem for each `{name}` in a naming pattern that cannot be filled in."""
+    names = [f"{{{name}}}" for name in placeholders]
+    allowed = f"{', '.join(names[:-1])} and {names[-1]}"
+    return [f"{setting}: {{{name}}} is not a placeholder; use only {allowed}"
+            for name in re.findall(r"\{([^{}]*)\}", pattern) if name not in placeholders]
+
+
+def _resource_naming_problems(naming):
+    pattern = naming.get("resource")
+    if not isinstance(pattern, str) or not pattern:
+        return []
+    problems = placeholder_problems("naming.resource", pattern, _RESOURCE_PLACEHOLDERS)
+    if "{resource}" not in pattern:
+        problems.append("naming.resource: must contain {resource}; use only {org}, {app}, "
+                        "{env} and {resource}")
+    return problems
+
+
 def _reference_problems(company):
     """Problems with names that point at something else in the settings."""
     hierarchy = company.get("hierarchy")
@@ -243,6 +264,7 @@ def _reference_problems(company):
             + _group_problems(iam)
             + _log_destination_problems(company)
             + _account_email_problems(company)
+            + _resource_naming_problems(_map(company.get("naming")))
             + _place_problems("policies", company.get("policies"), hierarchy)
             + _repeated_name_problems("catalog.sources", catalog.get("sources"))
             + _repeated_name_problems("networks", company.get("networks"))
@@ -252,27 +274,48 @@ def _reference_problems(company):
             + _exception_problems(company.get("exceptions")))
 
 
+def _path_of(problem):
+    return problem.split(": ", 1)[0]
+
+
+def _without_follow_ons(problems, causes):
+    """`problems` but those at or inside a setting that `causes` already faults."""
+    faulted = [_path_of(cause) for cause in causes]
+    return [problem for problem in problems
+            if not any(_path_of(problem) == path
+                       or _path_of(problem).startswith((f"{path}.", f"{path}["))
+                       for path in faulted)]
+
+
 def effective_company(overrides: dict) -> dict:
     """Combine a company's own file with the defaults and check the result.
 
     Raises SpecError with every problem found. `overrides` is not changed.
     """
-    validate(overrides, "company")
-    problems = _null_problems(overrides)
-    if overrides["factory_version"] != __version__:
-        problems.append(f"factory_version: is {overrides['factory_version']} "
-                        f"but the factory running is {__version__}")
+    try:
+        validate(overrides, "company")
+        problems = []
+    except SpecError as error:
+        # Without a cloud there are no defaults to check the rest against.
+        if not (isinstance(overrides, dict) and overrides.get("cloud") in _CLOUDS):
+            raise
+        problems = error.problems
+    later = _null_problems(overrides)
+    version = overrides.get("factory_version")
+    if version != __version__:
+        later.append(f"factory_version: is {version} but the factory running is {__version__}")
     defaults = load_defaults(overrides["cloud"])
-    company = _combine(defaults, copy.deepcopy(overrides))
-    problems += _remove_unapproved(company["catalog"]["approved"], overrides,
-                                   defaults["catalog"]["approved"])
+    company = combine(defaults, copy.deepcopy(overrides))
+    later += _remove_unapproved(_map(_map(company["catalog"]).get("approved")), overrides,
+                                defaults["catalog"]["approved"])
     try:
         validate(company, "effective")
     except SpecError as error:
-        raise SpecError(problems + error.problems + _reference_problems(company)) from error
-    problems += _reference_problems(company)
+        later += error.problems
+    later += _reference_problems(company)
+    problems += _without_follow_ons(later, problems)
     if problems:
-        raise SpecError(problems)
+        raise SpecError(list(dict.fromkeys(problems)))
     return company
 
 
