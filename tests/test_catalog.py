@@ -327,8 +327,7 @@ def test_date_format_and_rules_inside_a_setting_are_accepted(catalog_repo):
     catalog_repo.release(API, "1.0.0", settings=settings(
         title="t", description="d", required=["a"], properties={
             "a": {"type": "string", "format": "date"},
-            "b": {"type": "object", "minProperties": 1, "anyOf": [{"required": ["c"]}],
-                  "dependentRequired": {"c": ["d"]}}}))
+            "b": {"type": "object", "minProperties": 1, "anyOf": [{"required": ["c"]}]}}))
     check_catalog(catalog_repo.path)
 
 
@@ -341,3 +340,64 @@ def test_no_conditions_between_settings(keyword, value, catalog_repo):
     for found in (problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0"),
                   problems(check_catalog, catalog_repo.path)):
         assert any(f"settings.{keyword}: " in line for line in found)
+
+
+@pytest.mark.parametrize("keyword, schema", [
+    ("maximun", {"maximun": 5}), ("dependencies", {"dependencies": {"a": ["b"]}}),
+    ("additionalItems", {"additionalItems": False}), ("contentEncoding", {"contentEncoding": "x"}),
+    ("contentMediaType", {"contentMediaType": "x"}), ("contentSchema", {"contentSchema": {}}),
+    ("contains", {"contains": {}}), ("maxContains", {"maxContains": 1}),
+    ("multipleOf", {"multipleOf": 2}), ("dependentRequired", {"dependentRequired": {}}),
+    ("unevaluatedProperties", {"unevaluatedProperties": False}), ("x-message", {"x-message": "m"}),
+    ("then", {"then": {}}), ("else", {"else": {}})])
+@pytest.mark.parametrize("place, wrap", [
+    ("properties.a", lambda schema: schema),
+    ("properties.a.items", lambda schema: {"items": schema}),
+    ("properties.a.properties.b", lambda schema: {"properties": {"b": schema}}),
+    ("properties.a.additionalProperties", lambda schema: {"additionalProperties": schema}),
+    ("properties.a.prefixItems[0]", lambda schema: {"prefixItems": [schema]}),
+    ("properties.a.anyOf[0].not", lambda schema: {"anyOf": [{"not": schema}]}),
+    ("properties.a.if", lambda schema: {"if": schema, "then": {}})])
+def test_unlisted_keywords_are_refused_wherever_they_are(keyword, schema, place, wrap,
+                                                         catalog_repo):
+    catalog_repo.write(API, settings=of_setting(**wrap(schema)))
+    found = problems(check_catalog, catalog_repo.path)
+    assert any(f"settings.{place}.{keyword}: " in line and keyword in line.split(": ", 1)[1]
+               for line in found)
+
+
+def test_every_listed_keyword_is_accepted(catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=of_setting(
+        type="object", title="t", description="d", default={}, examples=[{}], minProperties=0,
+        maxProperties=9, required=[], propertyNames={"minLength": 1, "maxLength": 9},
+        additionalProperties={"enum": [1], "const": 1}, properties={
+            "n": {"minimum": 1, "maximum": 9, "exclusiveMinimum": 0, "exclusiveMaximum": 10},
+            "l": {"items": {}, "prefixItems": [{}], "minItems": 1, "maxItems": 2,
+                  "uniqueItems": True},
+            "c": {"anyOf": [{}], "allOf": [{}], "oneOf": [{}], "not": {"type": "null"},
+                  "if": {}, "then": {}, "else": {}},
+            "s": {"pattern": "^(?:a)(?=b)(?!c)b(?<=b)(?<!c)(?P<n>d)(?#e)$", "format": "date"}}))
+    load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0")
+
+
+@pytest.mark.parametrize("pattern", [
+    "(?x) #[\n^a$|^b$", "(?i)^a$", "^(?i:a)$", "^(?-i:a)$", "(?s)^.$", "(?m)^a$", "(?a)^a$",
+    r"^\d+$", r"^\D$", r"^\w$", r"^\W$", r"^\s$", r"^\S$", r"^[\d]+$", r"^[^\s]+$"])
+def test_patterns_that_match_more_than_they_say_are_refused(pattern, catalog_repo):
+    catalog_repo.write(API, settings=of_setting(type="string", pattern=pattern))
+    found = problems(check_catalog, catalog_repo.path)
+    assert any("properties.a.pattern: " in line for line in found)
+
+
+@pytest.mark.parametrize("pattern", [r"^\\d$", "^[(?x]$", r"^\(?i$"])
+def test_text_that_only_looks_like_a_flag_or_class_is_accepted(pattern, catalog_repo):
+    catalog_repo.write(API, settings=of_setting(type="string", pattern=pattern))
+    check_catalog(catalog_repo.path)
+
+
+def test_locked_value_is_held_to_the_same_rules_as_a_given_one(company, catalog_repo):
+    catalog_repo.release(API, "1.0.0",
+                         settings=of_setting(type="string", pattern="^x$"))
+    approve(company, locked={"a": "x\n"})
+    [problem] = problems(approved_items, company, {"public": catalog_repo.path})
+    assert problem.startswith("catalog.approved.aws/api-postgres.locked.a: ")

@@ -6,11 +6,9 @@ import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
-
 from .documents import load_yaml, parse_yaml
 from .errors import SpecError
-from .schemas import validate
+from .schemas import validate, value_problems
 
 _CLOUDS = ("azure", "aws", "gcp")
 # Folder -> tier, lowest tier first. An item may only use items of an earlier tier.
@@ -29,6 +27,18 @@ _REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef", "$defs", "$id", "
 # enforced as soon as one of them took another item's output.
 _TOP_KEYWORDS = ("type", "properties", "required", "additionalProperties", "title",
                  "description")
+# All that the schema of one setting may hold, at any depth. Every one is enforced, apart from the
+# annotations at the end. A keyword outside this list, such as a misspelled one, would be skipped
+# without a word. multipleOf is left out because it can overflow.
+_SETTING_KEYWORDS = (
+    "type", "enum", "const",
+    "minLength", "maxLength", "pattern", "format",
+    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+    "items", "prefixItems", "minItems", "maxItems", "uniqueItems",
+    "properties", "required", "additionalProperties", "propertyNames", "minProperties",
+    "maxProperties",
+    "anyOf", "allOf", "oneOf", "not", "if", "then", "else",
+    "title", "description", "default", "examples")
 # The JSON Schema keywords that hold further schemas: one, a list, or a map of name to schema.
 _ONE_SCHEMA = ("additionalProperties", "items", "contains", "not", "if", "then", "else",
                "propertyNames", "unevaluatedItems", "unevaluatedProperties", "contentSchema")
@@ -53,16 +63,20 @@ class CatalogItem:
 
 # ---- rules for one item.yaml, shared by load_item and check_catalog ----
 
-def _has_inner_anchor(pattern):
-    """Whether an unescaped `$` outside a character class comes before the end.
+def _pattern_faults(pattern):
+    """What makes a pattern accept more than it says.
 
-    Only a final `$` is checked strictly; elsewhere Python lets a newline follow it.
+    Only a final `$` is checked strictly: elsewhere Python lets a newline follow it. An inline
+    flag changes how the rest is read, and \\d, \\w and \\s also match non-ASCII characters.
     """
-    index, in_class = 0, False
+    faults, index, in_class = {}, 0, False
     while index < len(pattern):
         char = pattern[index]
         if char == "\\":
             index += 1
+            if pattern[index:index + 1].lower() in ("d", "w", "s"):
+                faults[f"\\{pattern[index]} also matches non-ASCII characters; write out the "
+                       "ones you mean, such as [0-9], [A-Za-z0-9_] or [ \\t]"] = None
         elif in_class:
             in_class = char != "]"
         elif char == "[":
@@ -73,32 +87,36 @@ def _has_inner_anchor(pattern):
         elif pattern.startswith("(?#", index):  # a comment
             end = pattern.find(")", index)
             index = len(pattern) if end < 0 else end
+        elif pattern.startswith("(?", index) and pattern[index + 2:index + 3] in tuple("aiLmsux-"):
+            faults["inline flags such as (?i) are not allowed"] = None
         elif char == "$" and index != len(pattern) - 1:
-            return True
+            faults["`$` may only be the last character; group the choices, as in ^(a|b)$"] = None
         index += 1
-    return False
+    return list(faults)
 
 
-def _keyword_problems(schema, path):
+def _keyword_problems(schema, path, top=True):
     """Find rules that would not be fully enforced, in this schema and the ones inside it.
 
-    Only schemas are searched, not setting names or values.
+    Only schemas are searched, not setting names or values. The keywords of the top level are
+    checked by _settings_problems.
     """
     if not isinstance(schema, dict):
         return []
-    problems = [f"{path}.{key}: is not allowed; write the setting out in full"
-                for key in schema if key in _REFERENCE_KEYWORDS]
-    if "$schema" in schema:  # switches the checker back to its unadjusted rules
-        problems.append(f"{path}.$schema: is not allowed; remove it")
-    if "patternProperties" in schema:
-        problems.append(f"{path}.patternProperties: is not allowed; "
-                        "name each setting under properties")
-    if "format" in schema and schema["format"] != "date":
-        problems.append(f"{path}.format: only date is checked; use pattern instead")
-    pattern = schema.get("pattern")
-    if isinstance(pattern, str) and _has_inner_anchor(pattern):
-        problems.append(f"{path}.pattern: `$` may only be the last character; "
-                        "group the choices, as in ^(a|b)$")
+    problems = []
+    for key in schema:
+        if key in _REFERENCE_KEYWORDS:
+            problems.append(f"{path}.{key}: is not allowed; write the setting out in full")
+        elif not top and key not in _SETTING_KEYWORDS:
+            problems.append(f"{path}.{key}: the keyword {key} is not allowed; "
+                            "check the spelling or remove it")
+    if not top:
+        problems += [f"{path}.{key}: does nothing without `if`; add one or remove {key}"
+                     for key in ("then", "else") if key in schema and "if" not in schema]
+        if "format" in schema and schema["format"] != "date":
+            problems.append(f"{path}.format: only date is checked; use pattern instead")
+        if isinstance(schema.get("pattern"), str):
+            problems += [f"{path}.pattern: {fault}" for fault in _pattern_faults(schema["pattern"])]
     children = [(f"{path}.{key}", schema[key]) for key in _ONE_SCHEMA if key in schema]
     for key in _LIST_OF_SCHEMAS:
         if isinstance(schema.get(key), list):
@@ -108,7 +126,7 @@ def _keyword_problems(schema, path):
         if isinstance(schema.get(key), dict):
             children += [(f"{path}.{key}.{name}", child) for name, child in schema[key].items()]
     return problems + [problem for where, child in children
-                       for problem in _keyword_problems(child, where)]
+                       for problem in _keyword_problems(child, where, top=False)]
 
 
 def _settings_problems(settings):
@@ -120,10 +138,10 @@ def _settings_problems(settings):
     if settings.get("additionalProperties") is not False:
         problems.append("settings.additionalProperties: must be false, "
                         "so that unknown settings are rejected")
-    # These are reported below, at any depth.
-    elsewhere = (*_REFERENCE_KEYWORDS, "$schema", "patternProperties")
+    # Reference keywords are reported below, with their own advice.
     problems += [f"settings.{key}: is not allowed here; put rules inside one setting's own schema"
-                 for key in settings if key not in _TOP_KEYWORDS and key not in elsewhere]
+                 for key in settings
+                 if key not in _TOP_KEYWORDS and key not in _REFERENCE_KEYWORDS]
     properties = settings.get("properties")
     if isinstance(properties, dict):
         problems += [f"settings.properties.{name}: {name} is a reserved name; rename the setting"
@@ -219,8 +237,7 @@ def _lock_problems(where, item, locked):
         if name not in properties:
             problems.append(f"{where}.{name}: is not a setting of {item.item}")
             continue
-        problems += [f"{where}.{name}: {error.message}"
-                     for error in Draft202012Validator(properties[name]).iter_errors(value)]
+        problems += value_problems(value, properties[name], [f"{where}.{name}"])
     return problems
 
 
