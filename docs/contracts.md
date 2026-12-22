@@ -8,7 +8,7 @@ they must return. It applies to `azure`, `aws` and `gcp` alike.
 | Item | Inputs | Outputs |
 |---|---|---|
 | `<cloud>/foundation` | `company, starting_point, org, hierarchy, iam, guardrails, exceptions, policies, networks, mirror, tags` | `place_ids` |
-| `<cloud>/account` | `boundary` (`id, app, env, region, place, place_id`), `owner_group, org, guardrails, tags, network` | `cloud_id, admin_role` |
+| `<cloud>/account` | `boundary` (`id, app, env, region, place, place_id, existing_id`), `owner_group, org, guardrails, tags, network` | `cloud_id, admin_role` |
 | `<cloud>/boundary` | `boundary` (`id, app, env, region, place, cloud_id`), `team_repo, deploy_workflow, guardrails, tags, network, state_bucket` | `state, deploy_identity, enforced_by` |
 | Any solution or blueprint | `context` (`boundary, naming, tags, network, guardrails`), plus its own settings | what its `item.yaml` lists in `outputs` |
 
@@ -43,9 +43,19 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 - Terraform cannot sign in to an account in the run that creates it.
 - `account` creates an empty subscription, account or project. `boundary` then fills it.
 - Each has its own state.
-- A supplied subscription replaces `account`: where Azure subscriptions cannot be created
-  automatically, a person supplies an empty one and its ID is used as `cloud_id`. `account` does
-  not run, so it does not place the subscription, grant read access or protect it.
+- `account` always runs, for a subscription someone else made too.
+
+### A supplied subscription
+
+Where Azure subscriptions cannot be created automatically, a person supplies an empty one: the
+request's environment gives its ID as `existing_id`. It is allowed on azure only, and each ID
+may be used once. `account` gets it as `boundary.existing_id`. When it is not `null`, `account`:
+
+- creates no subscription
+- places that one under `place_id`
+- grants the read access
+- protects it
+- returns the same ID as `cloud_id`
 
 ## Rules
 
@@ -71,7 +81,7 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 | `iam` | object `{platform_group, trusted, extra_access}` | the platform team's group; `trusted`: list of `{group, boundaries}` (name patterns); `extra_access`: list of `{group, role, place}`, `role` being `reader`, `auditor` or `billing_reader` | no | `{platform_group = "platform-team", trusted = [], extra_access = []}` |
 | `guardrails` | object | company-wide values, without exceptions. See [Guardrails](#guardrails) | no | `{public_ip = "denied", ...}` |
 | `exceptions` | list of `{guardrail, value, boundaries, reason, expires}` | the unexpired ones. `value` is a string or a list, so declare `type = any` | no, may be `[]` | `[{guardrail = "public_ip", value = "allowed", boundaries = ["acme-orders-dev"], reason = "test", expires = "2027-01-31"}]` |
-| `policies` | list of `{name, place, file}` | the company's own policies. `file` is the path as written in the company spec | no, may be `[]` | `[{name = "deny-root", place = "workloads/prod", file = "policies/deny-root.json"}]` |
+| `policies` | list of `{name, place, document}` | the company's own policies. `document` is the text of the policy's file, not parsed | no, may be `[]` | `[{name = "deny-root", place = "workloads/prod", document = "{\"Version\": \"2012-10-17\"}"}]` |
 | `networks` | list of `{name, env, region, id, subnets}` | the company's existing networks | no, may be `[]` | `[{name = "shared-dev", env = "dev", region = "us-east-1", id = "vpc-0abc", subnets = ["subnet-0abc"]}]` |
 | `mirror` | object `{factory_repo}` | the company's copy of the factory | no | `{factory_repo = "acme/cloud-factory"}` |
 | `tags` | map(string) | company tags | no, may be `{}` | `{managed_by = "cloud-factory"}` |
@@ -88,7 +98,7 @@ yet.
 
 | Input | Type | Meaning | Null | Example |
 |---|---|---|---|---|
-| `boundary` | object of strings | `id`, `app`, `env`, `region`, `place` (path in `hierarchy`), `place_id` (its ID from `place_ids`) | no | `{id = "acme-orders-dev", app = "orders", env = "dev", region = "us-east-1", place = "workloads/nonprod", place_id = "ou-ab12-22222222"}` |
+| `boundary` | object of strings | `id`, `app`, `env`, `region`, `place` (path in `hierarchy`), `place_id` (its ID from `place_ids`), `existing_id` ([supplied subscription](#a-supplied-subscription), else `null`) | only `existing_id` | `{id = "acme-orders-dev", app = "orders", env = "dev", region = "us-east-1", place = "workloads/nonprod", place_id = "ou-ab12-22222222", existing_id = null}` |
 | `owner_group` | string | the team's group | no | `"team-orders"` |
 | `org` | object | as in `foundation` | no | `{root_id = "r-ab12", billing_id = "111122223333"}` |
 | `guardrails` | object | plain values, this boundary's exceptions already applied | no | `{public_ip = "denied", ...}` |
@@ -143,7 +153,7 @@ It trusts GitHub's OIDC tokens only when all three hold. No stored keys.
 |---|---|---|---|
 | `bucket` | `state_bucket` | name of the container | `state_bucket` |
 | `prefix` | required | required | required |
-| `region` | required: the bucket's region | leave out | leave out |
+| `region` | required: the bucket's region. The handoff is refused without it | leave out | leave out |
 | `storage_account` | leave out | required: `state_bucket` | leave out |
 | `resource_group` | leave out | optional: the storage account's group | leave out |
 
@@ -164,9 +174,10 @@ rejected.
 |---|---|---|---|---|
 | `deploy_as` | role ARN | client ID of the identity | service account email | `"arn:aws:iam::111122223333:role/deploy"` |
 | `auth` | `oidc` | `oidc` | `oidc` | `"oidc"` |
-| `tenant_id` | leave out | the Entra tenant ID | leave out | `"00000000-0000-0000-0000-000000000000"` |
+| `tenant_id` | leave out | required: the Entra tenant ID | leave out | `"00000000-0000-0000-0000-000000000000"` |
+| `provider` | leave out | leave out | required: full name of the workload identity provider | `"projects/123456789012/locations/global/workloadIdentityPools/github/providers/github"` |
 
-`deploy_as` and `auth` are required. All values are non-empty strings, never `null`. The handoff
+`deploy_as` and `auth` are required everywhere. All values are non-empty strings, never `null`. The handoff
 shows this output as `identity`.
 
 #### `enforced_by`
@@ -252,8 +263,10 @@ All are required. No others are allowed.
 
 - `module` < `solution` < `blueprint`. Teams are offered solutions and blueprints only.
 - `uses` names items of the same cloud and a lower tier.
-- Call another item by relative path, such as `../../modules/postgres`, so it comes from the
-  company's mirror. Never by a public URL.
+- Call another item by relative path, such as `../../modules/postgres`, never by a URL. You get
+  the copy at your own tag, from the company's mirror.
+- The version in `uses` is that copy's version. The catalog check rejects any other, so change it
+  when you change the version of an item you use.
 
 ### Setting and output names
 

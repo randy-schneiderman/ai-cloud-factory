@@ -128,14 +128,30 @@ def _boundary_inputs(boundary):
             "region": boundary.region, "place": boundary.place}
 
 
-def render_foundation(company: dict, approved: dict[str, CatalogItem], today: date) -> dict:
-    """The organization-wide root. `company` is the effective settings."""
-    problems = _factory_problems(company, "foundation", approved)
+def _document_problems(policies, documents):
+    """Each policy needs the text of its file, and every text must belong to a policy."""
+    names = [policy["name"] for policy in policies]
+    return ([_missing(f"policy_documents.{name}") for name in names if name not in documents]
+            + [f"policy_documents.{name}: there is no policy of this name"
+               for name in documents if name not in names])
+
+
+def render_foundation(company: dict, approved: dict[str, CatalogItem], today: date,
+                      policy_documents: dict[str, str]) -> dict:
+    """The organization-wide root. `company` is the effective settings.
+
+    `policy_documents` maps each policy's name to the text of its file.
+    """
+    problems = (_factory_problems(company, "foundation", approved)
+                + _document_problems(company["policies"], policy_documents))
     if problems:
         raise SpecError(problems)
     inputs = {key: company[key] for key in
-              ("company", "starting_point", "org", "hierarchy", "iam", "guardrails", "policies",
-               "networks", "mirror", "tags")}
+              ("company", "starting_point", "org", "hierarchy", "iam", "guardrails", "networks",
+               "mirror", "tags")}
+    inputs["policies"] = [{"name": policy["name"], "place": policy["place"],
+                           "document": policy_documents[policy["name"]]}
+                          for policy in company["policies"]]
     inputs["exceptions"] = unexpired_exceptions(company, today)
     provider = _provider(company["cloud"], company["factory_state"].get("region"),
                          company["tags"])
@@ -156,7 +172,8 @@ def render_account(company: dict, boundary: Boundary, place_ids: dict[str, str],
         raise SpecError(problems)
     tags = boundary_tags(company, boundary, today=today)
     inputs = {
-        "boundary": {**_boundary_inputs(boundary), "place_id": place_ids[boundary.place]},
+        "boundary": {**_boundary_inputs(boundary), "place_id": place_ids[boundary.place],
+                     "existing_id": boundary.existing_id},
         "owner_group": boundary.owner_group,
         "org": company["org"],
         "guardrails": guardrails_for(company, boundary.id, today),

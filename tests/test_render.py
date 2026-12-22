@@ -7,7 +7,8 @@ from datetime import date
 import pytest
 
 from cloud_factory.apps import Use
-from cloud_factory.boundaries import state_bucket_name
+from cloud_factory.boundaries import expand_request, state_bucket_name
+from cloud_factory.catalog import CatalogItem
 from cloud_factory.errors import SpecError
 from cloud_factory.render import (render_account, render_app, render_boundary,
                                   render_foundation, to_tf_json)
@@ -107,7 +108,7 @@ def test_backend_values_are_written_as_they_are(handoff, company, approved):
     assert (app["bucket"], app["key"], app["region"]) == (
         "a${b}", "c%{d}/terraform.tfstate", "e${f}")
     company["factory_state"].update(bucket="a${b}")
-    factory = render_foundation(company, approved, TODAY)["terraform"]["backend"]["s3"]
+    factory = render_foundation(company, approved, TODAY, {})["terraform"]["backend"]["s3"]
     assert factory["bucket"] == "a${b}"
 
 
@@ -118,7 +119,7 @@ def test_factory_roots_escape_every_block(company, boundaries, approved):
     approved = {name: replace(item, source_url=CODE) for name, item in approved.items()}
     boundary = replace(boundaries[0], app=CODE, region=CODE, team_repo=CODE,
                        owner_group=CODE, network={"id": CODE, "subnets": [CODE]})
-    docs = [render_foundation(company, approved, TODAY),
+    docs = [render_foundation(company, approved, TODAY, {}),
             render_account(company, boundary, {boundary.place: CODE}, approved, TODAY),
             render_boundary(company, boundary, {"cloud_id": CODE, "admin_role": CODE},
                             approved, TODAY)]
@@ -212,7 +213,7 @@ def test_factory_module_inputs(company, boundaries, approved):
                              TODAY)["module"]["account"]
     assert account["boundary"] == {
         "id": "acme-orders-dev", "app": "orders", "env": "dev", "region": "us-east-1",
-        "place": "workloads/nonprod", "place_id": "ou-1"}
+        "place": "workloads/nonprod", "place_id": "ou-1", "existing_id": None}
     assert account["network"] == {"id": "vpc-0abc", "subnets": ["subnet-0abc"]}
     boundary = render_boundary(company, boundaries[1], ACCOUNT, approved,
                                TODAY)["module"]["boundary"]
@@ -229,7 +230,7 @@ def test_expired_exceptions_not_sent_to_foundation(company, approved):
     expired = {**exception, "expires": "2026-12-21"}
     current = {**exception, "expires": "2026-12-22"}
     company["exceptions"] = [expired, current]
-    doc = render_foundation(company, approved, TODAY)
+    doc = render_foundation(company, approved, TODAY, {})
     assert doc["module"]["foundation"]["exceptions"] == [current]
 
 
@@ -261,7 +262,7 @@ def test_json_is_sorted_and_indented():
 
 def test_rendered_roots_share_nothing_with_the_arguments(company, approved):
     before = copy.deepcopy(company)
-    doc = render_foundation(company, approved, TODAY)
+    doc = render_foundation(company, approved, TODAY, {})
     doc["module"]["foundation"]["hierarchy"].append("x")
     doc["module"]["foundation"]["org"]["root_id"] = "x"
     assert company == before
@@ -276,7 +277,7 @@ def test_boundary_place_must_have_an_id(company, boundaries, approved):
 def test_every_missing_value_is_reported_at_once(company, boundaries, approved):
     del company["factory_state"]["region"]
     missing_region = "factory_state.region: is required but missing"
-    assert problems_of(render_foundation, company, approved, TODAY) == [missing_region]
+    assert problems_of(render_foundation, company, approved, TODAY, {}) == [missing_region]
     assert problems_of(render_account, company, boundaries[0], {}, approved, TODAY) == [
         missing_region, "place_ids.workloads/nonprod: is required but missing"]
     assert problems_of(render_boundary, company, boundaries[0], {}, approved, TODAY) == [
@@ -292,11 +293,18 @@ def test_account_result_must_be_usable(account, path, company, boundaries, appro
     assert [problem.split(":")[0] for problem in found] == [path]
 
 
+def _item(name):
+    return CatalogItem(
+        item=f"azure/{name}", tier="solution", version="1.0.0", path=f"azure/solutions/{name}",
+        fits=name, source_url="https://example.com/catalog.git", needs_network=False, uses=(),
+        outputs=(), settings={}, locked={})
+
+
 def test_azure_state_needs_a_storage_account(make_company, approved):
     company = make_company("azure")
     del company["factory_state"]["storage_account"]
     assert "factory_state.storage_account: is required but missing" in problems_of(
-        render_foundation, company, approved, TODAY)
+        render_foundation, company, approved, TODAY, {})
 
 
 def test_aws_app_state_needs_a_region(handoff, approved):
@@ -306,5 +314,45 @@ def test_aws_app_state_needs_a_region(handoff, approved):
 
 def test_factory_item_must_be_approved(company, approved):
     del approved["aws/foundation"]
-    assert problems_of(render_foundation, company, approved, TODAY) == [
+    assert problems_of(render_foundation, company, approved, TODAY, {}) == [
         "catalog.approved.aws/foundation: is required but missing"]
+
+
+POLICY = {"name": "deny-root", "place": "workloads/prod", "file": "policies/deny-root.json"}
+
+
+def test_foundation_gets_each_policy_with_its_text(company, approved):
+    company["policies"] = [dict(POLICY)]
+    doc = render_foundation(company, approved, TODAY, {"deny-root": '{"a": "${aws:x} %{y}"}'})
+    assert doc["module"]["foundation"]["policies"] == [
+        {"name": "deny-root", "place": "workloads/prod",
+         "document": '{"a": "$${aws:x} %%{y}"}'}]
+    assert company["policies"] == [POLICY]
+
+
+def test_every_policy_needs_its_document_and_no_other(company, approved):
+    company["policies"] = [dict(POLICY)]
+    del company["factory_state"]["region"]
+    assert problems_of(render_foundation, company, approved, TODAY, {"deny-rot": "{}"}) == [
+        "factory_state.region: is required but missing",
+        "policy_documents.deny-root: is required but missing",
+        "policy_documents.deny-rot: there is no policy of this name"]
+
+
+def test_account_is_told_the_subscription_to_use(make_company, make_request):
+    company = make_company("azure")
+    existing = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    request = make_request(envs=("dev",), region="eastus")
+    request["environments"]["dev"]["existing_id"] = existing
+    boundary = expand_request(company, request, today=TODAY)[0]
+    approved = {f"azure/{name}": _item(name) for name in ("account", "boundary")}
+    account = render_account(company, boundary, {boundary.place: "p"}, approved, TODAY)
+    assert account["module"]["account"]["boundary"]["existing_id"] == existing
+    contents = render_boundary(company, boundary, {"cloud_id": existing}, approved, TODAY)
+    assert "existing_id" not in contents["module"]["boundary"]["boundary"]
+
+
+@pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
+def test_no_existing_subscription_is_null(cloud, render_kind):
+    boundary = render_kind(cloud, "account")["module"]["account"]["boundary"]
+    assert boundary["existing_id"] is None

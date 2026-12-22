@@ -131,8 +131,7 @@ def test_all_approval_problems_are_reported_together(company, catalog_repo):
     ("solution", "solution", False), ("module", "module", False), ("solution", "blueprint", False)])
 def test_each_tier_uses_only_lower_tiers(tier, uses_tier, ok, catalog_repo):
     catalog_repo.write(f"aws/{FOLDERS[uses_tier]}/lower", "2.0.0")
-    # The version in `uses` may differ from the one on disk: items are released separately.
-    catalog_repo.write(f"aws/{FOLDERS[tier]}/upper", uses=["aws/lower@1.0.0"])
+    catalog_repo.write(f"aws/{FOLDERS[tier]}/upper", uses=["aws/lower@2.0.0"])
     if ok:
         check_catalog(catalog_repo.path)
     else:
@@ -477,3 +476,13 @@ def test_names_terraform_can_take_are_accepted(catalog_repo):
                                    "properties": {"a1_b": {"type": "string"}}})
     item = load_item(catalog_repo.path, URL, "aws/api", "1.0.0")
     assert item.outputs == ("url_2",)
+
+
+def test_uses_must_name_the_version_on_disk(catalog_repo):
+    catalog_repo.write("aws/modules/postgres", "2.1.0")
+    catalog_repo.write(API, uses=["aws/postgres@2.0.0"])
+    with pytest.raises(SpecError) as error:
+        check_catalog(catalog_repo.path)
+    assert error.value.problems == [
+        f"{API}/item.yaml: uses: aws/postgres@2.0.0 does not match the copy in this catalog, "
+        "which is 2.1.0"]

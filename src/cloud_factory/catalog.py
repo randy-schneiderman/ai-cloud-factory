@@ -307,7 +307,7 @@ def approved_items(company: dict, clones: dict[str, Path]) -> dict[str, CatalogI
 def check_catalog(root: Path) -> None:
     """Check every item of the catalog at `root` as its files stand now."""
     root = Path(root)
-    problems, tiers, used = [], {}, []
+    problems, tiers, versions, used = [], {}, {}, []
     files = sorted(root.rglob("item.yaml"))
     if not files:
         raise SpecError([f"{root}: there are no catalog items here"])
@@ -329,17 +329,18 @@ def check_catalog(root: Path) -> None:
             problems += [f"{where}: {problem.removeprefix(f'{file}: ')}"
                          for problem in error.problems]
             continue
+        versions[item] = doc.get("version")
         found = _item_problems(doc)
         problems += [f"{where}: {problem}"
                      for problem in found + _place_problems(doc, item, folder)]
         if isinstance(doc.get("uses"), list):
             entries = [entry for entry in doc["uses"] if isinstance(entry, str)]
             used.append((where, cloud, tier, entries))
-    # Checked last, once every item's tier is known. The version after `@` may differ from the
-    # one on disk, because items are released separately.
+    # Checked last, once every item's tier and version are known. An item calls the ones it uses
+    # by relative path, so it gets the copy at its own tag: `uses` must name that copy's version.
     for where, cloud, tier, uses in used:
         for entry in uses:
-            other = entry.partition("@")[0]
+            other, _, version = entry.partition("@")
             if other.partition("/")[0] != cloud:
                 problems.append(f"{where}: uses: {other} is for another cloud; "
                                 f"only {cloud} items can be used")
@@ -348,5 +349,8 @@ def check_catalog(root: Path) -> None:
             elif _TIERS.index(tiers[other]) >= _TIERS.index(tier):
                 problems.append(f"{where}: uses: a {tier} can only use lower tiers, "
                                 f"but {other} is a {tiers[other]}")
+            elif isinstance(versions.get(other), str) and version != versions[other]:
+                problems.append(f"{where}: uses: {entry} does not match the copy in this "
+                                f"catalog, which is {versions[other]}")
     if problems:
         raise SpecError(problems)

@@ -230,3 +230,51 @@ def test_missing_tag_reported_with_the_requests(company, make_request):
     found = problems(check_requests, company, {"one.yaml": make_request(envs=["dev"])})
     assert len(found) == 1
     assert found[0].startswith("one.yaml: ") and "team" in found[0]
+
+
+SUBSCRIPTION = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+def with_existing(request, **ids):
+    for env, existing_id in ids.items():
+        request["environments"][env]["existing_id"] = existing_id
+    return request
+
+
+def test_existing_subscription_is_carried(make_company, make_request):
+    request = with_existing(make_request(region="eastus"), dev=SUBSCRIPTION)
+    found = expand_request(make_company("azure"), request)
+    assert [b.existing_id for b in found] == [SUBSCRIPTION, None]
+
+
+@pytest.mark.parametrize("cloud,region", [("aws", "us-east-1"), ("gcp", "us-east1")])
+def test_existing_subscription_is_only_for_azure(cloud, region, make_company, make_request):
+    request = with_existing(make_request(envs=["dev"], region=region), dev=SUBSCRIPTION)
+    assert problems(expand_request, make_company(cloud), request) == [
+        "environments.dev.existing_id: is only for azure; remove it"]
+
+
+@pytest.mark.parametrize("given", ["abc", SUBSCRIPTION[:-1], SUBSCRIPTION + "0",
+                                   SUBSCRIPTION + "\n", "g" * 36])
+def test_existing_id_must_look_like_a_subscription_id(given, make_company, make_request):
+    request = with_existing(make_request(envs=["dev"], region="eastus"), dev=given)
+    [problem] = problems(expand_request, make_company("azure"), request)
+    assert problem.startswith("environments.dev.existing_id: must be a subscription ID")
+
+
+def test_one_subscription_cannot_be_two_boundaries(make_company, make_request):
+    company = make_company("azure")
+    requests = {
+        "a.yaml": with_existing(make_request(app="a", envs=["dev"], region="eastus"),
+                                dev=SUBSCRIPTION),
+        "b.yaml": with_existing(make_request(app="b", envs=["prod"], region="eastus"),
+                                prod=SUBSCRIPTION.upper())}
+    assert problems(check_requests, company, requests) == [
+        f"{SUBSCRIPTION}: is the existing_id of a.yaml: environments.dev and "
+        "b.yaml: environments.prod; each boundary needs its own subscription"]
+
+
+def test_one_subscription_twice_in_one_request(make_company, make_request):
+    request = with_existing(make_request(region="eastus"), dev=SUBSCRIPTION, prod=SUBSCRIPTION)
+    [problem] = problems(expand_request, make_company("azure"), request)
+    assert problem.startswith(f"{SUBSCRIPTION}: is the existing_id of environments.dev and ")

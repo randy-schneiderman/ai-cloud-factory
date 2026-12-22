@@ -28,6 +28,7 @@ class Boundary:
     owner_group: str
     team_repo: str
     network: dict | None
+    existing_id: str | None = None  # azure: a subscription someone made, used instead of a new one
 
 
 def network_of(boundary: Boundary) -> dict | None:
@@ -115,6 +116,9 @@ def _expand(company, request, check_ids, today):
             problems.append(f"{where}: {region} is not an allowed region")
         if settings["place"] not in company["hierarchy"]:
             problems.append(f"{path}.place: {settings['place']} is not in hierarchy")
+        existing_id = settings.get("existing_id")
+        if existing_id is not None and company["cloud"] != "azure":
+            problems.append(f"{path}.existing_id: is only for azure; remove it")
         network = None
         if "network" in settings:
             network = networks.get(settings["network"])
@@ -128,7 +132,7 @@ def _expand(company, request, check_ids, today):
             id=boundary_id, cloud=company["cloud"], app=request["app"], env=env,
             region=region, place=settings["place"], cost_center=request["cost_center"],
             owner_group=request["owner_group"], team_repo=request["team_repo"],
-            network=copy.deepcopy(network)))
+            network=copy.deepcopy(network), existing_id=existing_id))
     # A top-level region is shared, so say what is wrong with it only once.
     return boundaries, list(dict.fromkeys(problems))
 
@@ -144,11 +148,24 @@ def _clash_problems(sources):
     return problems
 
 
+def _reuse_problems(sources):
+    """`sources` maps each existing subscription ID to the (file, environment) pairs that
+    give it."""
+    problems = []
+    for existing_id, found in sources.items():
+        if len(found) > 1:
+            where = " and ".join(f"{file}environments.{env}" for file, env in found)
+            problems.append(f"{existing_id}: is the existing_id of {where}; "
+                            "each boundary needs its own subscription")
+    return problems
+
+
 def _check(company, requests, today):
     """`requests` pairs each request with the text that goes in front of its problems."""
     today = today or date.today()
     pattern_problems = _pattern_problems(company["naming"]["boundary"])
     boundaries, problems, sources = [], list(pattern_problems), {}
+    subscriptions = {}
     for prefix, request in requests:
         try:
             validate(request, "request")
@@ -162,7 +179,11 @@ def _check(company, requests, today):
         if not pattern_problems:
             for b in expanded:
                 sources.setdefault(b.id, []).append((prefix, b.env))
-    problems += _clash_problems(sources)
+        for b in expanded:
+            if b.existing_id is not None:
+                # Subscription IDs are the same ID however their letters are written.
+                subscriptions.setdefault(b.existing_id.lower(), []).append((prefix, b.env))
+    problems += _clash_problems(sources) + _reuse_problems(subscriptions)
     if problems:
         raise SpecError(problems)
     return boundaries

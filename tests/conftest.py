@@ -241,10 +241,13 @@ def boundaries(company, make_request):
 _RENDER = {
     "aws": {"cloud_id": "111122223333",
             "admin_role": "arn:aws:iam::111122223333:role/FactoryAdmin",
-            "state": {"region": "us-east-1"}},
+            "state": {"region": "us-east-1"}, "identity": {}},
     "azure": {"cloud_id": "sub-1", "admin_role": None,
-              "state": {"resource_group": "acme-state"}},
-    "gcp": {"cloud_id": "acme-orders-dev", "admin_role": None, "state": {}},
+              "state": {"resource_group": "acme-state"},
+              "identity": {"tenant_id": "tenant-1"}},
+    "gcp": {"cloud_id": "acme-orders-dev", "admin_role": None, "state": {},
+            "identity": {"provider": "projects/123/locations/global/workloadIdentityPools/"
+                                     "github/providers/github"}},
 }
 
 
@@ -260,7 +263,7 @@ def render_kind(make_company, make_request):
             _catalog_item(kind, "solution", {}, cloud=cloud)
             for kind in ("foundation", "account", "boundary"))}
         if name == "foundation":
-            return render_foundation(company, approved, TODAY)
+            return render_foundation(company, approved, TODAY, {})
         if name == "account":
             return render_account(company, boundary, {boundary.place: "place-1"}, approved,
                                   TODAY)
@@ -284,7 +287,8 @@ def render_cloud(make_company, make_request):
                  else {"bucket": storage})
         outputs = {
             "state": {**where, "prefix": "apps/", **_RENDER[cloud]["state"]},
-            "deploy_identity": {"deploy_as": "deployer", "auth": "oidc"},
+            "deploy_identity": {"deploy_as": "deployer", "auth": "oidc",
+                                **_RENDER[cloud]["identity"]},
             "enforced_by": dict.fromkeys(company["guardrails"], "cloud"),
         }
         handoff = build_handoff(company, boundary, {"cloud_id": _RENDER[cloud]["cloud_id"]},

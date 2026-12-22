@@ -24,7 +24,8 @@ def parts(company, make_request, approved):
         "boundary": boundary,
         "account": {"cloud_id": "111122223333", "admin_role": None},
         "outputs": {
-            "state": {"bucket": "acme-orders-dev-tfstate", "prefix": "apps/"},
+            "state": {"bucket": "acme-orders-dev-tfstate", "prefix": "apps/",
+                      "region": "us-east-1"},
             "deploy_identity": {"deploy_as": "deployer", "auth": "oidc"},
             "enforced_by": {name: "cloud" for name in ENFORCED},
         },
@@ -151,7 +152,18 @@ def own_state(cloud):
     name = state_bucket_name(cloud, "acme-orders-dev")
     if cloud == "azure":  # `bucket` is the container inside the storage account
         return {"bucket": "tfstate", "prefix": "apps/", "storage_account": name}
+    if cloud == "aws":
+        return {"bucket": name, "prefix": "apps/", "region": "us-east-1"}
     return {"bucket": name, "prefix": "apps/"}
+
+
+PROVIDER = "projects/123/locations/global/workloadIdentityPools/github/providers/github"
+# What each cloud's pipeline needs in order to sign in, beyond `deploy_as`.
+IDENTITY = {"aws": {}, "azure": {"tenant_id": "tenant-1"}, "gcp": {"provider": PROVIDER}}
+
+
+def own_identity(cloud):
+    return {"deploy_as": "deployer", "auth": "oidc", **IDENTITY[cloud]}
 
 
 # The field of `state` that names the storage, on each cloud.
@@ -168,6 +180,7 @@ def cloud_parts(parts, make_company, make_request):
         parts["boundary"] = expand_request(
             company, make_request(envs=("dev",), region=region), today=TODAY)[0]
         parts["outputs"]["state"] = own_state(cloud)
+        parts["outputs"]["deploy_identity"] = own_identity(cloud)
         return parts
     return make
 
@@ -183,20 +196,40 @@ def test_state_elsewhere_rejected(cloud, cloud_parts):
     field = STORAGE[cloud]
     parts["outputs"]["state"][field] = state_bucket_name(cloud, "acme-orders-prod")
     assert problems_of(parts) == [
-        f"state.{field}: must be {state_bucket_name(cloud, 'acme-orders-dev')}, "
+        f"outputs.state.{field}: must be {state_bucket_name(cloud, 'acme-orders-dev')}, "
         "the boundary's own storage"]
 
 
 def test_azure_state_needs_the_storage_account(cloud_parts):
     parts = cloud_parts("azure")
     del parts["outputs"]["state"]["storage_account"]
-    assert problems_of(parts) == ["state.storage_account: is required but missing"]
+    assert problems_of(parts) == ["outputs.state.storage_account: is required but missing"]
 
 
 def test_wrong_storage_reported_with_other_state_problems(parts):
     parts["outputs"]["state"].update(bucket="other", prefix="apps")
     assert [problem.split(":")[0] for problem in problems_of(parts)] == [
-        "state.prefix", "state.bucket"]
+        "state.prefix", "outputs.state.bucket"]
+
+
+@pytest.mark.parametrize("cloud,output,field", [
+    ("aws", "state", "region"), ("azure", "deploy_identity", "tenant_id"),
+    ("gcp", "deploy_identity", "provider")])
+def test_what_the_pipeline_cannot_do_without_is_required(cloud, output, field, cloud_parts):
+    parts = cloud_parts(cloud)
+    del parts["outputs"][output][field]
+    assert problems_of(parts) == [f"outputs.{output}.{field}: is required but missing"]
+
+
+@pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
+def test_identity_reaches_the_handoff(cloud, cloud_parts):
+    assert build_handoff(**cloud_parts(cloud))["identity"] == own_identity(cloud)
+
+
+def test_empty_identity_provider_rejected(cloud_parts):
+    parts = cloud_parts("gcp")
+    parts["outputs"]["deploy_identity"]["provider"] = ""
+    assert problems_of(parts) == ["identity.provider: must not be empty"]
 
 
 def mutable_ids(node):

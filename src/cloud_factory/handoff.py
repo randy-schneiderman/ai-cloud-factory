@@ -13,6 +13,9 @@ from .schemas import validate
 _ACCOUNT_REQUIRED = ("cloud_id",)
 _ACCOUNT_ALLOWED = ("cloud_id", "admin_role")  # admin_role is for the factory only
 _OUTPUTS = ("state", "deploy_identity", "enforced_by")
+# Optional in the handoff schema, but the cloud's pipeline cannot work without it.
+_PIPELINE_NEEDS = {"aws": ("state", "region"), "azure": ("deploy_identity", "tenant_id"),
+                   "gcp": ("deploy_identity", "provider")}
 
 
 def _field_problems(path, node, required, allowed):
@@ -40,6 +43,14 @@ def _result_problems(company, account, outputs):
     return problems
 
 
+def _pipeline_problems(cloud, outputs):
+    output, field = _PIPELINE_NEEDS[cloud]
+    node = outputs[output]
+    if isinstance(node, dict) and field not in node:
+        return [f"outputs.{output}.{field}: is required but missing"]
+    return []  # anything else wrong with it is the handoff schema's to report
+
+
 def _storage_problems(boundary, state):
     """The state must be in the storage made for this boundary, never in any other.
 
@@ -51,9 +62,10 @@ def _storage_problems(boundary, state):
     expected = state_bucket_name(boundary.cloud, boundary.id)
     if field not in state:
         # A missing `bucket` is the handoff schema's to report; it lets the other be left out.
-        return [f"state.{field}: is required but missing"] if field == "storage_account" else []
+        return ([f"outputs.state.{field}: is required but missing"]
+                if field == "storage_account" else [])
     if state[field] != expected:
-        return [f"state.{field}: must be {expected}, the boundary's own storage"]
+        return [f"outputs.state.{field}: must be {expected}, the boundary's own storage"]
     return []
 
 
@@ -113,7 +125,8 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
         "catalog": _offered(boundary, approved),
         "platform_team": company["platform_team"],
     })
-    problems = _storage_problems(boundary, handoff["state"])
+    problems = (_storage_problems(boundary, handoff["state"])
+                + _pipeline_problems(boundary.cloud, outputs))
     try:
         validate(handoff, "handoff")
     except SpecError as error:
