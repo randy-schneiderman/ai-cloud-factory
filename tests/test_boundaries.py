@@ -6,7 +6,10 @@ import pytest
 
 from cloud_factory.boundaries import (Boundary, boundary_tags, check_requests, expand_request,
                                       state_bucket_name)
+from cloud_factory.company import effective_company
 from cloud_factory.errors import SpecError
+
+from conftest import sample
 
 NETWORK = {"name": "shared-prod", "env": "prod", "region": "us-east-1", "id": "vpc-0abc",
            "subnets": ["subnet-0abc"]}
@@ -278,3 +281,51 @@ def test_one_subscription_twice_in_one_request(make_company, make_request):
     request = with_existing(make_request(region="eastus"), dev=SUBSCRIPTION, prod=SUBSCRIPTION)
     [problem] = problems(expand_request, make_company("azure"), request)
     assert problem.startswith(f"{SUBSCRIPTION}: is the existing_id of environments.dev and ")
+
+
+@pytest.mark.parametrize("given", ["-" * 36, "a" * 36, SUBSCRIPTION.replace("-", "a"),
+                                   "0f8fad5bd-9cb-469f-a165-70867728950e"])
+def test_existing_id_has_the_shape_of_a_uuid(given, make_company, make_request):
+    request = with_existing(make_request(envs=["dev"], region="eastus"), dev=given)
+    [problem] = problems(expand_request, make_company("azure"), request)
+    assert problem.startswith("environments.dev.existing_id: must be a subscription ID")
+
+
+def test_gcp_tags_from_a_request_must_be_labels(make_company, make_request):
+    request = make_request(region="us-east1")
+    request["cost_center"] = "CC.1"
+    assert problems(expand_request, make_company("gcp"), request) == [
+        'tags.cost_center: "CC.1" cannot be a gcp label value; use only lower-case letters, '
+        "digits, hyphens and underscores, at most 63"]
+
+
+@pytest.mark.parametrize("cloud,region", [("aws", "us-east-1"), ("azure", "eastus")])
+def test_other_clouds_take_any_tag_text(cloud, region, make_company, make_request):
+    request = make_request(region=region)
+    request["cost_center"] = "CC.1"
+    assert expand_request(make_company(cloud), request)
+
+
+def test_gcp_boundary_tags_are_checked_again(make_company, make_request):
+    company = make_company("gcp")
+    [b, _] = expand_request(company, make_request(region="us-east1"))
+    company["tags"] = {"Team": "a"}
+    [problem] = problems(boundary_tags, company, b)
+    assert problem.startswith('tags.Team: "Team" cannot be a gcp label name')
+
+
+@pytest.mark.parametrize("tags,path", [
+    ({"Team": "a"}, "tags.Team"), ({"1a": "a"}, "tags.1a"), ({"a" * 64: "a"}, "tags." + "a" * 64),
+    ({"team": "A"}, "tags.team"), ({"team": "a b"}, "tags.team"),
+    ({"team": "a\n"}, "tags.team"), ({"team": "a" * 64}, "tags.team")])
+def test_gcp_company_tags_must_be_labels(tags, path):
+    doc = sample("company")
+    doc.update(cloud="gcp", tags=tags)
+    found = problems(effective_company, doc)
+    assert [p.split(":")[0] for p in found] == [path]
+
+
+def test_labels_at_the_limit_accepted():
+    doc = sample("company")
+    doc.update(cloud="gcp", tags={"a" * 63: "1" * 63, "empty_is_fine-1": ""})
+    assert effective_company(doc)

@@ -68,8 +68,8 @@
           },
           "existing_id": {
             "type": "string",
-            "pattern": "^[0-9a-fA-F-]{36}$",
-            "x-message": "must be a subscription ID: 36 characters, digits, letters a to f and hyphens"
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "x-message": "must be a subscription ID, such as 00000000-0000-0000-0000-000000000000"
           }
         }
       }

@@ -12,7 +12,8 @@ import json
 from datetime import date
 
 from .apps import Use
-from .boundaries import Boundary, boundary_tags, network_of, state_bucket_name
+from .boundaries import (Boundary, account_id_problems, boundary_tags, network_of,
+                         state_bucket_name)
 from .catalog import CatalogItem
 from .company import guardrails_for, unexpired_exceptions
 from .errors import SpecError
@@ -206,6 +207,8 @@ def render_boundary(company: dict, boundary: Boundary, account: dict,
     Its state is in the factory's bucket, where the team cannot change it.
     """
     problems = _factory_problems(company, "boundary", approved) + _account_problems(account)
+    if not problems:
+        problems = account_id_problems(boundary, account["cloud_id"])
     if problems:
         raise SpecError(problems)
     tags = boundary_tags(company, boundary, today=today)

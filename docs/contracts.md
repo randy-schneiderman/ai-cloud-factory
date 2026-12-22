@@ -33,8 +33,7 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 - A module has no `provider` or `backend` block.
 - aws and gcp apply the tags through `default_tags` and `default_labels`. azurerm has no such
   setting, so azure modules set `tags` on each resource.
-- gcp labels allow fewer characters than tags do (no capitals, `.` or `@`). The root passes tags
-  unchanged.
+- On gcp every tag is already a valid label: the factory rejects one that is not.
 - The azure and gcp foundation and account roots name no subscription or project. The pipeline's
   environment does.
 
@@ -55,7 +54,7 @@ may be used once. `account` gets it as `boundary.existing_id`. When it is not `n
 - places that one under `place_id`
 - grants the read access
 - protects it
-- returns the same ID as `cloud_id`
+- returns the same ID as `cloud_id`. Any other is rejected
 
 ## Rules
 

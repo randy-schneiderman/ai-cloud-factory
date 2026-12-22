@@ -1,6 +1,7 @@
 """A company's effective settings: the defaults plus its differences, and its exceptions."""
 import copy
 import json
+import re
 from datetime import date
 from importlib import resources
 
@@ -16,6 +17,10 @@ _CLOUDS = ("azure", "aws", "gcp")
 _FACTORY_ITEMS = ("foundation", "account", "boundary")
 _EXAMPLE_ITEMS = ("api-postgres", "vm-backup", "kubernetes-service", "data-landing-zone",
                   "private-ai-docs")
+# Tags are written as labels on gcp, which allows less than the other clouds.
+_LABEL_NAME = re.compile(r"[a-z][a-z0-9_-]{0,62}")
+_LABEL_VALUE = re.compile(r"[a-z0-9_-]{0,63}")
+_LABEL_ADVICE = "use only lower-case letters, digits, hyphens and underscores, at most 63"
 
 
 def _data_text(name):
@@ -166,6 +171,21 @@ def _approval_problems(catalog, company_cloud):
     return problems
 
 
+def label_problems(cloud: str, tags: dict) -> list[str]:
+    """Tags that cannot be written as they are on `cloud`. Nothing is ever converted."""
+    if cloud != "gcp":
+        return []
+    problems = []
+    for name, value in tags.items():
+        if not _LABEL_NAME.fullmatch(name):
+            problems.append(f"tags.{name}: {json.dumps(name)} cannot be a gcp label name; start "
+                            f"with a lower-case letter and {_LABEL_ADVICE}")
+        if isinstance(value, str) and not _LABEL_VALUE.fullmatch(value):
+            problems.append(f"tags.{name}: {json.dumps(value)} cannot be a gcp label value; "
+                            f"{_LABEL_ADVICE}")
+    return problems
+
+
 def _reference_problems(company):
     """Problems with names that point at something else in the settings."""
     hierarchy = company.get("hierarchy")
@@ -177,6 +197,7 @@ def _reference_problems(company):
             + _repeated_name_problems("networks", company.get("networks"))
             + _repeated_name_problems("policies", company.get("policies"))
             + _approval_problems(catalog, company.get("cloud"))
+            + label_problems(company.get("cloud"), _map(company.get("tags")))
             + _exception_problems(company.get("exceptions")))
 
 

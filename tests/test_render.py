@@ -356,3 +356,14 @@ def test_account_is_told_the_subscription_to_use(make_company, make_request):
 def test_no_existing_subscription_is_null(cloud, render_kind):
     boundary = render_kind(cloud, "account")["module"]["account"]["boundary"]
     assert boundary["existing_id"] is None
+
+
+SUBSCRIPTION = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+def test_account_must_be_the_supplied_subscription(company, boundaries, approved):
+    boundary = replace(boundaries[0], existing_id=SUBSCRIPTION)
+    assert problems_of(render_boundary, company, boundary, ACCOUNT, approved, TODAY) == [
+        f"account.cloud_id: must be {SUBSCRIPTION}, the subscription the request gave"]
+    account = {"cloud_id": SUBSCRIPTION.upper()}
+    assert render_boundary(company, boundary, account, approved, TODAY)

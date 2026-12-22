@@ -4,7 +4,8 @@ import re
 from datetime import date
 from fnmatch import fnmatchcase
 
-from .boundaries import Boundary, boundary_tags, network_of, state_bucket_name
+from .boundaries import (Boundary, account_id_problems, boundary_tags, network_of,
+                         state_bucket_name)
 from .catalog import CatalogItem
 from .company import _FACTORY_ITEMS, guardrails_for
 from .errors import SpecError
@@ -106,6 +107,8 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
     the boundary solution's. Raises SpecError if a result is not what the handoff needs.
     """
     problems = _result_problems(company, account, outputs)
+    if isinstance(account, dict) and "cloud_id" in account:
+        problems += account_id_problems(boundary, account["cloud_id"])
     if problems:
         raise SpecError(problems)
     guardrails = guardrails_for(company, boundary.id, today)

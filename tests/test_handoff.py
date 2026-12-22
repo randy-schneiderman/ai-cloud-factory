@@ -1,4 +1,5 @@
 import copy
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -252,3 +253,14 @@ def test_shares_nothing_with_its_inputs(parts):
 
 def test_same_inputs_same_bytes(build):
     assert dump_yaml(build()) == dump_yaml(build())
+
+
+SUBSCRIPTION = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+def test_account_must_be_the_supplied_subscription(parts):
+    parts["boundary"] = replace(parts["boundary"], existing_id=SUBSCRIPTION)
+    assert problems_of(parts) == [
+        f"account.cloud_id: must be {SUBSCRIPTION}, the subscription the request gave"]
+    parts["account"]["cloud_id"] = SUBSCRIPTION.upper()
+    assert build_handoff(**parts)["boundary"]["cloud_id"] == SUBSCRIPTION.upper()

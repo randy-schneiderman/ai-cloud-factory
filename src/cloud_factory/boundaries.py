@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from .company import guardrails_for
+from .company import guardrails_for, label_problems
 from .errors import SpecError
 from .schemas import validate
 
@@ -128,6 +128,7 @@ def _expand(company, request, check_ids, today):
         tags = _tags(company, request["app"], request["owner_group"], env,
                      request["cost_center"])
         problems += _tag_problems(guardrails["required_tags"], tags, boundary_id)
+        problems += label_problems(company["cloud"], tags)
         boundaries.append(Boundary(
             id=boundary_id, cloud=company["cloud"], app=request["app"], env=env,
             region=region, place=settings["place"], cost_center=request["cost_center"],
@@ -214,11 +215,19 @@ def state_bucket_name(cloud: str, boundary_id: str) -> str:
     return boundary_id.replace("-", "")[:18] + digest
 
 
+def account_id_problems(boundary: Boundary, cloud_id) -> list[str]:
+    """A boundary with a supplied subscription must be filled there and nowhere else."""
+    given = boundary.existing_id
+    if given is None or (isinstance(cloud_id, str) and cloud_id.lower() == given.lower()):
+        return []
+    return [f"account.cloud_id: must be {given}, the subscription the request gave"]
+
+
 def boundary_tags(company: dict, b: Boundary, *, today: date | None = None) -> dict[str, str]:
     """The tags every resource in the boundary carries. Raises SpecError if one is missing."""
     tags = _tags(company, b.app, b.owner_group, b.env, b.cost_center)
     required = guardrails_for(company, b.id, today or date.today())["required_tags"]
-    problems = _tag_problems(required, tags, b.id)
+    problems = _tag_problems(required, tags, b.id) + label_problems(company["cloud"], tags)
     if problems:
         raise SpecError(problems)
     return tags
