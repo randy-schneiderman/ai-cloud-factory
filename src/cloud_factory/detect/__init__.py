@@ -80,7 +80,7 @@ def _one_line(stderr):
 def runner(cloud: str, note: Callable[[str], None]) -> Run:
     """The `run` of one cloud's detector, which starts only what its `READ_ONLY` allows.
 
-    `note` gets what a command that succeeded warned of: what it read may be incomplete.
+    `note` gets what a command that succeeded said on stderr: what it read may be incomplete.
     """
     read_only = _module(cloud).READ_ONLY
 
@@ -114,7 +114,7 @@ def runner(cloud: str, note: Callable[[str], None]) -> Run:
             raise refuse(f"failed ({said or f'exit status {done.returncode}'}); check that you "
                          f"are signed in (`{_SIGN_IN.get(program, program)}`) and may read this")
         if said:
-            note(f"note: {command}: warned: {said}")
+            note(f"note: {command}: said: {said}")
         try:
             return json.loads(done.stdout)
         except (ValueError, RecursionError) as error:

@@ -1,4 +1,7 @@
-"""What an AWS organization already has. See the package's docstring for the two names."""
+"""What an AWS organization already has. See the package's docstring for the two names.
+
+Written from the CLIs' documentation, not proven live.
+"""
 from ..errors import SpecError
 from . import Detection, Run
 

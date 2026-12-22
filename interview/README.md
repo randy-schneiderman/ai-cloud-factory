@@ -21,17 +21,29 @@ into a spec that holds only what differs from the factory's defaults.
 
 ## Before the questions
 
-Run `detect` first, from the factory's folder, with the cloud's command line signed in:
+Run `detect` first, for every organization, new or not, with the cloud's command line signed in.
+Run it in the company's repository, with the real path of the factory's folder:
 
 ```sh
-PYTHONPATH=src python3 -m cloud_factory.cli detect aws   # or azure, gcp
+export PYTHONPATH=../cloud-factory/src
+python3 -m cloud_factory.cli detect aws > detected.new.yaml && mv detected.new.yaml detected.yaml   # or azure, gcp
 ```
 
-It only reads. Show the person its findings and the steps it says to do by hand, and any `note:`
-lines: a command warned of something, so what was read may be incomplete. It prints an
-answers file, and its answers are suggestions: confirm each one with the person, and keep only
-those they agree with. It may not suggest every answer, so still go through all the questions. If
-it says it does not support the cloud yet, go on without it.
+It changes no setting; on aws, listing landing zones may give an existing one an identifier; on
+azure, it refreshes the CLI's own stored subscription list. The detectors are written from the
+CLIs' documentation, not proven live.
+
+`detected.yaml` is an answers file, with comments above the answers. Show the person the findings,
+the steps to do by hand and any warnings (also printed as `note:` lines): a command said something
+besides its answer, so what was read may be incomplete. The answers are suggestions: confirm each
+one with the person. Then copy `detected.yaml` to `answers.yaml`, keep only the answers they agree
+with, and add the others as you ask. `detect` may not suggest every answer, so still go through all
+the questions. Do not commit `detected.yaml`: it holds account IDs and names.
+
+**When `company.yaml` already exists, `starting_point`, `root_id` and `parent_id` stay as they
+are, whatever `detect` suggests**: leave them out of `answers.yaml`. After the factory has built,
+`detect` sees the factory's own OUs, folders or management groups and says `existing`, and
+changing these settings would move where the factory builds, away from what it already made.
 
 Then check with read-only access, and tell the person what is missing:
 
@@ -99,9 +111,11 @@ Keep the new file and the `mv`: redirecting onto `company.yaml` itself would emp
 read. If a command fails, it lists every problem it found. Ask the person about them, correct the
 answers and run it again.
 
-**Running the interview again** edits the existing spec: an answered question replaces that
-setting as a whole, so give the complete list or map. An unanswered one stays as it is. An answer
-equal to the default removes the setting from the file. Comments in the old file are not kept.
+**Running the interview again** keeps `starting_point`, `root_id` and `parent_id`, whatever
+`detect` now suggests (see [Before the questions](#before-the-questions)). It edits the existing
+spec: an answered question replaces that setting as a whole, so give the complete list or map. An
+unanswered one stays as it is. An answer equal to the default removes the setting from the file.
+Comments in the old file are not kept.
 
 - **To remove a setting**, answer `null`, such as `state_resource_group: null`. The default then
   applies again, if there is one; if the setting is required, it is reported as missing. An answer
@@ -117,7 +131,7 @@ equal to the default removes the setting from the file. Comments in the old file
 1. Show the person the summary and ask whether it is right. If not, correct the answers and run
    the commands again.
 2. Commit `company.yaml`, and any policy files it names, on a new branch of the company's
-   repository. Do not commit the answers file.
+   repository. Do not commit the answers file or `detected.yaml`.
 3. Open a pull request with the summary as its description.
 4. Give the person the first-time setup list below.
 

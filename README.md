@@ -95,16 +95,23 @@ export PYTHONPATH=../cloud-factory/src
 
 ### 1. Describe the company
 
-For an organization that already has something in it, `detect` reads it and prints suggested
-answers, with its findings and the steps to do by hand as comments above them:
+Run `detect` first, for every organization, new or not. It reads the organization and prints
+suggested answers, with its warnings, findings and the steps to do by hand as comments above them:
 
 ```sh
 python3 -m cloud_factory.cli detect aws > detected.new.yaml && mv detected.new.yaml detected.yaml   # or azure, gcp
 ```
 
 It uses that cloud's command line (`aws`, `az` or `gcloud`), which must be installed and signed
-in, and runs only the reading commands listed for the cloud. It changes nothing. A cloud that has
-no detector yet is reported as not supported. Confirm every suggestion before using it.
+in, and runs only the reading commands listed for the cloud. It changes no setting; on aws,
+listing landing zones may give an existing one an identifier; on azure, it refreshes the CLI's
+own stored subscription list. The detectors are written from the CLIs' documentation, not proven
+live.
+
+Confirm every suggestion. Then copy `detected.yaml` to `answers.yaml`, keep only the answers you
+agree with and add the rest. Do not commit `detected.yaml`: it holds account IDs and names. When
+`company.yaml` already exists, leave `starting_point`, `root_id` and `parent_id` as they are,
+whatever `detect` suggests: after the factory has built, it sees what the factory made.
 
 A coding agent asks the questions in [the interview guide](interview/README.md) and writes the
 answers to `answers.yaml`. A short one, with made-up values:

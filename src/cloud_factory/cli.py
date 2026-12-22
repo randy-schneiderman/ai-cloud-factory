@@ -197,15 +197,22 @@ def _run_interview(args):
 
 
 def _run_detect(args):
-    # A note is shown at once, so that it is seen also when a later command fails.
-    found = detect(args.cloud, runner(args.cloud, lambda line: _report([line])))
+    notes = []
+
+    def note(line):
+        # Shown at once, so that it is seen also when a later command fails.
+        _report([line])
+        notes.append(line.removeprefix("note: "))
+
+    found = detect(args.cloud, runner(args.cloud, note))
     known = {question["id"] for question in _questions(None)}
     unknown = [f"detect {args.cloud}: {name}: is not a question"
                for name in found.answers if name not in known]
     if unknown:
         raise SpecError(unknown)
     comments = [f"Suggested by `detect {args.cloud}`. Confirm each answer before using it."]
-    for title, lines in (("Findings", found.findings), ("To do by hand", found.by_hand)):
+    for title, lines in (("Warnings: what was read may be incomplete", notes),
+                         ("Findings", found.findings), ("To do by hand", found.by_hand)):
         if lines:
             # What a cloud calls something must not end its comment line.
             comments += [f"{title}:", *(f"- {_visible(line)}" for line in lines)]

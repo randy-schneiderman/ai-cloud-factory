@@ -54,10 +54,14 @@ def _tenant_shape(run, tenant, root, findings, by_hand):
     if others:
         names = ", ".join(f"{g['name']} ({g.get('displayName')})" for g in others)
         findings.append(f"Management groups below the root: {names}.")
+    create = ("If there is none for the factory to build under, create a management group and "
+              "give it as org.parent_id.")
     if others or len(subscriptions or ()) > 1:
         read = "" if subscriptions is None else f"Read {len(subscriptions)} subscriptions. "
         findings.append(f"{read}The factory builds only under parent_id, the management group "
                         "you choose for it.")
+        if not others:
+            by_hand.append(create)
         return "existing"
     unsure = []
     if not sees_root:
@@ -69,10 +73,12 @@ def _tenant_shape(run, tenant, root, findings, by_hand):
     if unsure:
         findings.append(f"detect cannot tell whether this tenant is new: {'; '.join(unsure)}. It "
                         "suggests existing, the careful choice.")
+        by_hand.append(create)  # `others` is empty here
         return "existing"
     findings.append("Read 1 subscription and only the root management group, so new is "
                     "suggested. This holds only if you have Reader on the root group: with only "
-                    "Management Group Reader, other subscriptions stay hidden.")
+                    "Management Group Reader, other subscriptions stay hidden. It also does not "
+                    "hold if a command reported a problem refreshing the subscriptions.")
     return "new"
 
 

@@ -103,6 +103,7 @@ def test_empty_tenant_is_new(subscriptions):
     assert found.by_hand == []
     (finding,) = said(found.findings, "Read 1 subscription")
     assert "only if" in finding and "Reader" in finding and "Management Group Reader" in finding
+    assert "does not hold if a command reported a problem refreshing" in finding
 
 
 @pytest.mark.parametrize("subscriptions", ["subscriptions-none", "empty"])
@@ -139,6 +140,19 @@ def test_any_other_group_or_subscription_means_existing(subscriptions, groups):
     assert "parent_id" not in found.answers
     assert said(found.findings, "parent_id")
     assert not said(found.findings, "cannot tell")
+
+
+@pytest.mark.parametrize("subscriptions, groups", [
+    ("subscriptions-two", "groups-root"), ("subscriptions-none", "groups-root"),
+    ("subscriptions-one", None)])
+def test_existing_without_a_group_to_choose_says_to_create_one(subscriptions, groups):
+    found = facts(Az(subscriptions, groups))
+    assert found.starting_point == "existing"
+    assert said(found.by_hand, "create a management group", "org.parent_id")
+
+
+def test_no_group_is_created_when_there_is_one_to_choose():
+    assert not said(facts(Az(groups="groups-tree")).by_hand, "create a management group")
 
 
 def test_existing_groups_are_named():

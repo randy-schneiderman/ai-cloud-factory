@@ -149,9 +149,34 @@ def test_long_lists_give_the_count_and_the_first_few():
     found = facts(folders=folders, projects=projects)
     assert "40 folders" in text(found) and "300 projects" in text(found)
     assert "team00 (folders/1000)" in text(found) and "example-00" in text(found)
-    assert "team39" not in text(found) and "example-299" not in text(found)
-    assert "and 35 more" in text(found) and "and 295 more" in text(found)
-    assert max(map(len, found.findings)) < 400
+    # Every folder is named, because parent_id is chosen from them. Projects are shortened.
+    assert all(f"team{n:02} (folders/{1000 + n})" in text(found) for n in range(40))
+    assert "example-299" not in text(found) and "and 295 more" in text(found)
+
+
+NO_PROJECT = "No project was visible, which does not show there is none."
+
+
+def test_no_visible_project_proves_nothing():
+    assert NO_PROJECT in facts(projects=[]).findings
+    assert NO_PROJECT not in facts().findings
+
+
+def creating_a_folder(found):
+    return [step for step in found.by_hand if "Create a folder" in step and "org.parent_id" in step]
+
+
+@pytest.mark.parametrize("projects", ["projects", "lone"])
+def test_existing_without_a_folder_to_choose_says_to_create_one(projects):
+    seen = sample("projects")
+    found = facts(projects=seen[1:] if projects == "lone" else seen)
+    assert found.starting_point == "existing"
+    assert creating_a_folder(found)
+
+
+def test_no_folder_is_created_when_there_is_one_to_choose_or_none_is_needed():
+    assert not creating_a_folder(facts(folders=sample("folders")))
+    assert not creating_a_folder(facts())
 
 
 def test_a_project_of_another_organization_is_not_counted():

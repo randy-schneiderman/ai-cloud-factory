@@ -64,7 +64,7 @@ def _count(projects, kind="project"):
     return f"{len(projects)} {kind}{'' if len(projects) == 1 else 's'}"
 
 
-def _tree(run, organization, projects, findings):
+def _tree(run, organization, projects, findings, by_hand):
     """The starting point of the one organization."""
     number = _number(organization["name"])
     listed = _list(run, FOLDERS, f"--organization={number}")
@@ -76,12 +76,14 @@ def _tree(run, organization, projects, findings):
     if outside:
         findings.append(f"Not counted: {_count(outside)} outside the organization.")
     if folders:
-        names = [_named([folder]) for folder in folders]
+        # All of them: parent_id is chosen from these.
         findings.append(f"{_count(folders, 'folder')} directly under the organization: "
-                        f"{_first(names)}. Folders inside them were not read.")
+                        f"{_named(folders)}. Folders inside them were not read.")
     if inside:
         ids = [project["projectId"] for project in inside]
         findings.append(f"{_count(inside)} seen in the organization: {_first(ids)}.")
+    else:
+        findings.append("No project was visible, which does not show there is none.")
     in_folders = [project for project in inside if project["parent"]["type"] == "folder"]
     seen = {_number(folder["name"]) for folder in listed}
     unlisted = [project["projectId"] for project in in_folders
@@ -93,6 +95,9 @@ def _tree(run, organization, projects, findings):
     if folders or in_folders or len(inside) > 1:
         findings.append("This looks like an organization in use. Choose the folder the factory "
                         "builds under and give it as parent_id, such as folders/123456789012.")
+        if not folders:
+            by_hand.append("Create a folder for the factory to build under, and give it as "
+                           "org.parent_id.")
         return "existing"
     if inside:
         findings.append("The one project is taken to be the factory's own; confirm that it is. "
@@ -180,7 +185,7 @@ def facts(run) -> Detection:
     if len(organizations) == 1:
         (organization,) = organizations
         answers["root_id"] = organization["name"]
-        starting_point = _tree(run, organization, projects, findings)
+        starting_point = _tree(run, organization, projects, findings, by_hand)
         _policies(run, organization, findings)
     else:
         starting_point = "existing"

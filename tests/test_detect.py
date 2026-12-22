@@ -156,9 +156,17 @@ def test_warnings_of_a_command_that_succeeds_are_shown(monkeypatch, cli_on_path,
                        " print('[]')")
     assert main(["detect", "aws"]) == 0
     out, err = capsys.readouterr()
-    assert err == ("note: aws organizations list-roots: warned: "
-                   "WARNING: Please run az login \\x1b[2Jmore\n")
+    said = "aws organizations list-roots: said: WARNING: Please run az login \\x1b[2Jmore"
+    assert err == f"note: {said}\n"
     assert parse_yaml(out)["cloud"] == "aws" and "# - []" in out
+    # The file says so too, so that it does not look complete when it is read later.
+    lines = out.splitlines()
+    assert lines[lines.index("# Warnings: what was read may be incomplete:") + 1] == f"# - {said}"
+
+
+def test_no_warnings_heading_without_a_warning(fake_facts, capsys):
+    assert main(["detect", "aws"]) == 0
+    assert "Warnings" not in capsys.readouterr().out
 
 
 def test_a_command_that_says_nothing_but_blank_lines_gives_no_note(monkeypatch, cli_on_path):
