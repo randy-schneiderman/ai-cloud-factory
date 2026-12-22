@@ -1,9 +1,11 @@
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from cloud_factory.company import effective_company
-from cloud_factory.documents import load_yaml
+from cloud_factory.documents import dump_yaml, load_yaml
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -100,3 +102,49 @@ def make_request():
         doc["environments"] = {env: dict(environment) for env in envs}
         return doc
     return make
+
+
+class CatalogRepo:
+    """A temporary catalog in its own git repository."""
+
+    FOLDER_TIERS = {"modules": "module", "solutions": "solution", "blueprints": "blueprint"}
+
+    def __init__(self, path: Path):
+        self.path = path
+        path.mkdir()
+        self.git("init", "--quiet")
+
+    def git(self, *args):
+        # Nothing may come from the machine's own git settings.
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.com",
+                   GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.com")
+        subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgsign=false",
+                        "-c", "tag.gpgsign=false", *args],
+                       check=True, capture_output=True, env=env)
+
+    def write(self, path: str, version: str = "1.0.0", /, **fields):
+        """Write `<path>/item.yaml` without committing. `fields` replace the usual values."""
+        cloud, folder, name = path.split("/")
+        doc = {"schema": "catalog-item/v1", "item": f"{cloud}/{name}",
+               "tier": self.FOLDER_TIERS[folder], "version": version, "fits": "a thing",
+               "needs_network": False, "uses": [], "outputs": [],
+               "settings": {"type": "object", "additionalProperties": False,
+                            "properties": {"backup_days": {"type": "integer", "minimum": 1}}}}
+        doc.update(fields)
+        (self.path / path).mkdir(parents=True, exist_ok=True)
+        (self.path / path / "item.yaml").write_text(dump_yaml(doc), encoding="utf-8")
+
+    def release(self, path: str, version: str, /, **fields):
+        """Write the item, commit and tag it `<cloud>/<name>/v<version>`."""
+        self.write(path, version, **fields)
+        cloud, _, name = path.split("/")
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--allow-empty", "-m", f"{name} {version}")
+        self.git("tag", f"{cloud}/{name}/v{version}")
+
+
+@pytest.fixture
+def catalog_repo(tmp_path):
+    return CatalogRepo(tmp_path / "catalog")

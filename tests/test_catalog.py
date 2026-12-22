@@ -1,0 +1,205 @@
+import pytest
+
+from cloud_factory.catalog import CatalogItem, approved_items, check_catalog, load_item
+from cloud_factory.errors import SpecError
+
+URL = "https://example.com/catalog.git"
+API = "aws/solutions/api-postgres"
+FOLDERS = {"module": "modules", "solution": "solutions", "blueprint": "blueprints"}
+
+
+def problems(call, *args):
+    with pytest.raises(SpecError) as error:
+        call(*args)
+    return error.value.problems
+
+
+def settings(**extra):
+    return {"type": "object", "additionalProperties": False, **extra}
+
+
+def approve(company, **approval):
+    company["catalog"]["approved"] = {
+        "aws/api-postgres": {"source": "public", "version": "1.0.0", **approval}}
+
+
+def test_reads_the_tagged_version_not_the_working_copy(catalog_repo):
+    catalog_repo.release(API, "1.0.0", fits="old")
+    catalog_repo.release(API, "1.1.0", fits="new")
+    assert load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0").fits == "old"
+
+
+def test_item_carries_everything_it_declares(catalog_repo):
+    catalog_repo.release(API, "1.0.0", needs_network=True, uses=["aws/postgres@2.0.0"],
+                         outputs=["url"], settings=settings())
+    assert load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0") == CatalogItem(
+        item="aws/api-postgres", tier="solution", version="1.0.0", path=API, fits="a thing",
+        source_url=URL, needs_network=True, uses=("aws/postgres@2.0.0",), outputs=("url",),
+        settings=settings(), locked={})
+
+
+def test_missing_version_names_item_and_version(catalog_repo):
+    catalog_repo.release(API, "1.0.0")
+    with pytest.raises(SpecError, match=r"aws/api-postgres.*9\.9\.9"):
+        load_item(catalog_repo.path, URL, "aws/api-postgres", "9.9.9")
+
+
+def test_clone_that_is_not_a_repository_says_so(tmp_path):
+    with pytest.raises(SpecError, match="not a git repository"):
+        load_item(tmp_path, URL, "aws/api-postgres", "1.0.0")
+
+
+@pytest.mark.parametrize("item,version", [
+    ("--output=x", "1.0.0"), ("aws/--help", "1.0.0"), ("aws/api-postgres", "--all"),
+    ("aws/../api", "1.0.0"), ("aws/api-postgres", "1.0.0\n")])
+def test_text_that_is_not_an_item_or_version_never_reaches_git(item, version, tmp_path,
+                                                              monkeypatch):
+    monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: pytest.fail("git was run"))
+    assert problems(load_item, tmp_path, URL, item, version)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("item", "aws/other"), ("tier", "module"), ("item", "gcp/api-postgres"),
+    ("version", "1.0.1")])
+def test_file_must_agree_with_its_folder_and_tag(field, value, catalog_repo):
+    catalog_repo.release(API, "1.0.0", **{field: value})
+    found = problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0")
+    assert any(f": {field}: " in problem for problem in found)
+
+
+def test_item_in_two_tier_folders_is_rejected(catalog_repo):
+    catalog_repo.write("aws/modules/api-postgres", "1.0.0")
+    catalog_repo.release(API, "1.0.0")
+    with pytest.raises(SpecError, match="more than one"):
+        load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0")
+
+
+def test_git_variables_from_the_caller_are_ignored(catalog_repo, monkeypatch, tmp_path):
+    catalog_repo.release(API, "1.0.0")
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere"))
+    assert load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0").version == "1.0.0"
+
+
+@pytest.mark.parametrize("bad", [
+    {"additionalProperties": False}, {"type": "object"},
+    {"type": "object", "additionalProperties": True},
+    settings(patternProperties={"^x": {}}),
+    settings(properties={"a": {"$ref": "https://example.com/s.json"}}),
+    settings(properties={"a": {"$ref": "other.json#/a"}}),
+    settings(properties={"a": {"$dynamicRef": "https://example.com/s.json"}}),
+    settings(properties={"a": {"$ref": "#/$defs/missing"}})])
+def test_settings_schema_rules_apply_everywhere(bad, catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=bad)
+    for found in (problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0"),
+                  problems(check_catalog, catalog_repo.path)):
+        assert any("settings" in problem for problem in found)
+
+
+def test_company_locks_are_attached(company, catalog_repo):
+    catalog_repo.release(API, "1.0.0")
+    approve(company, locked={"backup_days": 30})
+    items = approved_items(company, {"public": catalog_repo.path})
+    assert items["aws/api-postgres"].locked == {"backup_days": 30}
+    assert items["aws/api-postgres"].source_url == company["catalog"]["sources"][0]["url"]
+
+
+def test_lock_must_be_a_real_setting(company, catalog_repo):
+    catalog_repo.release(API, "1.0.0")
+    approve(company, locked={"nope": 1})
+    with pytest.raises(SpecError, match="nope"):
+        approved_items(company, {"public": catalog_repo.path})
+
+
+def test_locked_value_must_fit_the_setting(company, catalog_repo):
+    sized = settings(properties={"size": {"$ref": "#/$defs/size"}},
+                     **{"$defs": {"size": {"enum": ["small", "large"]}}})
+    catalog_repo.release(API, "1.0.0", settings=sized)
+    approve(company, locked={"size": "enormous"})
+    [problem] = problems(approved_items, company, {"public": catalog_repo.path})
+    assert problem.startswith("catalog.approved.aws/api-postgres.locked.size: ")
+
+
+def test_all_approval_problems_are_reported_together(company, catalog_repo):
+    catalog_repo.release(API, "1.0.0")
+    approve(company, locked={"nope": 1, "backup_days": 0})
+    company["catalog"]["sources"].append({"name": "private", "url": URL})
+    company["catalog"]["approved"]["aws/other"] = {"source": "public", "version": "2.0.0"}
+    company["catalog"]["approved"]["aws/mine"] = {"source": "private", "version": "1.0.0"}
+    found = "\n".join(problems(approved_items, company, {"public": catalog_repo.path}))
+    for expected in ("locked.nope", "locked.backup_days", r"aws/other@2.0.0",
+                     "no local clone given for source private"):
+        assert expected in found
+
+
+@pytest.mark.parametrize("tier,uses_tier,ok", [
+    ("blueprint", "solution", True), ("blueprint", "module", True), ("solution", "module", True),
+    ("solution", "solution", False), ("module", "module", False), ("solution", "blueprint", False)])
+def test_each_tier_uses_only_lower_tiers(tier, uses_tier, ok, catalog_repo):
+    catalog_repo.write(f"aws/{FOLDERS[uses_tier]}/lower", "2.0.0")
+    # The version in `uses` may differ from the one on disk: items are released separately.
+    catalog_repo.write(f"aws/{FOLDERS[tier]}/upper", uses=["aws/lower@1.0.0"])
+    if ok:
+        check_catalog(catalog_repo.path)
+    else:
+        [problem] = problems(check_catalog, catalog_repo.path)
+        assert "upper" in problem and "aws/lower" in problem
+
+
+def test_used_item_must_be_in_the_catalog(catalog_repo):
+    catalog_repo.write(API, uses=["aws/absent@1.0.0"])
+    [problem] = problems(check_catalog, catalog_repo.path)
+    assert "aws/absent" in problem
+
+
+@pytest.mark.parametrize("name", ["source", "version", "providers", "count", "for_each",
+                                  "depends_on", "context"])
+def test_reserved_setting_names_rejected(name, catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=settings(properties={name: {"type": "string"}}))
+    with pytest.raises(SpecError, match=name):
+        check_catalog(catalog_repo.path)
+    with pytest.raises(SpecError, match=name):
+        load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0")
+
+
+@pytest.mark.parametrize("folder,fields", [
+    (API, {"item": "aws/other"}), (API, {"item": "gcp/api-postgres"}), (API, {"tier": "module"})])
+def test_folder_must_match_the_item(folder, fields, catalog_repo):
+    catalog_repo.write(folder, **fields)
+    [problem] = problems(check_catalog, catalog_repo.path)
+    assert problem.startswith(f"{folder}/item.yaml: ")
+
+
+def test_misplaced_item_file_is_rejected(catalog_repo):
+    catalog_repo.write(API)
+    stray = catalog_repo.path / "aws" / "solution" / "typo"
+    stray.mkdir(parents=True)
+    (stray / "item.yaml").write_text("schema: catalog-item/v1\n", encoding="utf-8")
+    [problem] = problems(check_catalog, catalog_repo.path)
+    assert problem.startswith("aws/solution/typo/item.yaml: ")
+
+
+def test_same_name_in_two_tiers_is_rejected(catalog_repo):
+    catalog_repo.write("aws/modules/api-postgres")
+    catalog_repo.write(API)
+    with pytest.raises(SpecError, match="more than one"):
+        check_catalog(catalog_repo.path)
+
+
+def test_check_reports_every_problem_at_once(catalog_repo):
+    catalog_repo.write(API, fits="", settings={"type": "object"})
+    catalog_repo.write("aws/modules/postgres", uses=["aws/api-postgres@1.0.0"])
+    found = "\n".join(problems(check_catalog, catalog_repo.path))
+    assert "fits" in found and "settings" in found and "modules/postgres" in found
+
+
+def test_folder_without_any_item_is_not_a_catalog(tmp_path):
+    with pytest.raises(SpecError, match="no catalog items"):
+        check_catalog(tmp_path / "missing")
+
+
+@pytest.mark.parametrize("broken", [
+    {"$id": 5}, {"properties": [1], "$defs": {"a": {"$ref": "#nope"}}}])
+def test_invalid_settings_schema_is_reported_not_crashed_on(broken, catalog_repo):
+    catalog_repo.write(API, settings=settings(**broken))
+    assert any("is not valid JSON Schema" in found
+               for found in problems(check_catalog, catalog_repo.path))
