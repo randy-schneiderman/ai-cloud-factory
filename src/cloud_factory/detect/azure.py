@@ -15,6 +15,9 @@ _GROUP_ID = "/providers/Microsoft.Management/managementGroups/"
 # The agreements under which subscriptions can be created, and where each one creates them.
 _SCOPES = {"EnterpriseAgreement": "/enrollmentAccounts/<id>",
            "MicrosoftCustomerAgreement": "/billingProfiles/<id>/invoiceSections/<id>"}
+# What to expand to see those places. The plain list does not hold them.
+_EXPAND = {"EnterpriseAgreement": "enrollmentDetails,departments,enrollmentAccounts",
+           "MicrosoftCustomerAgreement": "billingProfiles,billingProfiles/invoiceSections"}
 
 
 def _read(run, command, *arguments):
@@ -23,10 +26,15 @@ def _read(run, command, *arguments):
 
 def _tenant_shape(run, tenant, root, findings, by_hand):
     """"new" or "existing". Without proof that the tenant is empty, "existing"."""
-    # `az account list` prints [] also when nobody is signed in: `account show` ran first.
-    # An account without a subscription is listed under the tenant's own ID.
-    subscriptions = [s for s in _read(run, _SUBSCRIPTIONS, "--all")
-                     if s.get("tenantId") == tenant and s["id"] != tenant]
+    # `az account list` prints [] also when nobody is signed in: `account show` ran first. It
+    # reads what was stored at sign-in unless told to refresh.
+    try:
+        # An account without a subscription is listed under the tenant's own ID.
+        subscriptions = [s for s in _read(run, _SUBSCRIPTIONS, "--all", "--refresh")
+                         if s.get("tenantId") == tenant and s["id"] != tenant]
+    except SpecError as error:
+        subscriptions = None
+        findings.append(f"The subscriptions could not be read ({error.problems[0]}).")
     try:
         groups = _read(run, _GROUPS)
     except SpecError as error:
@@ -46,14 +54,25 @@ def _tenant_shape(run, tenant, root, findings, by_hand):
     if others:
         names = ", ".join(f"{g['name']} ({g.get('displayName')})" for g in others)
         findings.append(f"Management groups below the root: {names}.")
-    if others or len(subscriptions) > 1:
-        findings.append(f"Read {len(subscriptions)} subscriptions. The factory builds only under "
-                        "parent_id, the management group you choose for it.")
+    if others or len(subscriptions or ()) > 1:
+        read = "" if subscriptions is None else f"Read {len(subscriptions)} subscriptions. "
+        findings.append(f"{read}The factory builds only under parent_id, the management group "
+                        "you choose for it.")
         return "existing"
+    unsure = []
     if not sees_root:
-        findings.append("detect cannot tell whether this tenant is new, because it cannot see the "
-                        "root management group. It suggests existing, the careful choice.")
+        unsure.append("it cannot see the root management group")
+    if subscriptions is None:
+        unsure.append("it could not read the subscriptions")
+    elif not subscriptions:
+        unsure.append("it sees no subscription, which does not show there is none")
+    if unsure:
+        findings.append(f"detect cannot tell whether this tenant is new: {'; '.join(unsure)}. It "
+                        "suggests existing, the careful choice.")
         return "existing"
+    findings.append("Read 1 subscription and only the root management group, so new is "
+                    "suggested. This holds only if you have Reader on the root group: with only "
+                    "Management Group Reader, other subscriptions stay hidden.")
     return "new"
 
 
@@ -67,24 +86,49 @@ def _items(value):
 
 
 def _scopes(account):
-    """The places under a billing account where subscriptions can be created."""
+    """The places under a billing account where subscriptions can be created, and whether these
+    are all of them."""
     agreement = _field(account, "agreementType")
     if agreement == "EnterpriseAgreement":
-        return [scope["id"] for scope in _items(_field(account, "enrollmentAccounts"))]
-    if agreement == "MicrosoftCustomerAgreement":
-        return [section["id"]
-                for profile in _items(_field(account, "billingProfiles"))
-                for section in _items(_field(profile, "invoiceSections"))]
-    return []
+        listed = _field(account, "enrollmentAccounts")
+        return [scope["id"] for scope in _items(listed)], not _cut_short(listed)
+    if agreement != "MicrosoftCustomerAgreement":
+        return [], True
+    profiles = _field(account, "billingProfiles")
+    scopes, complete = [], not _cut_short(profiles)
+    for profile in _items(profiles):
+        sections = _field(profile, "invoiceSections")
+        complete = complete and sections is not None and not _cut_short(sections)
+        scopes += [section["id"] for section in _items(sections)]
+    return scopes, complete
+
+
+def _cut_short(listed):
+    return isinstance(listed, dict) and bool(listed.get("hasMoreResults"))
+
+
+def _expanded(run, accounts, findings):
+    """`accounts`, each with the places under it where its agreement has them."""
+    by_id = {account["id"]: account for account in accounts}
+    present = {_field(account, "agreementType") for account in accounts}
+    for agreement, expand in _EXPAND.items():
+        if agreement not in present:
+            continue
+        try:
+            read = _read(run, _BILLING, "--expand", expand)
+        except SpecError as error:
+            findings.append(f"The places under the {agreement} billing accounts could not be "
+                            f"read ({error.problems[0]}).")
+            continue
+        by_id.update({account["id"]: account for account in read
+                      if account["id"] in by_id
+                      and _field(account, "agreementType") == agreement})
+    return list(by_id.values())
 
 
 def _billing(run, answers, findings, by_hand):
     try:
-        try:
-            accounts = _read(run, _BILLING, "--expand",
-                             "billingProfiles,billingProfiles/invoiceSections")
-        except SpecError:
-            accounts = _read(run, _BILLING)
+        accounts = _read(run, _BILLING)
     except SpecError as error:
         accounts = []
         findings.append(f"The billing accounts could not be read ({error.problems[0]}).")
@@ -93,10 +137,11 @@ def _billing(run, answers, findings, by_hand):
         by_hand.append("Find the billing account in the console under Cost Management + Billing, "
                        "or ask someone with a billing role, and answer billing_id.")
         return
+    accounts = _expanded(run, accounts, findings)
     for account in accounts:
         agreement = _field(account, "agreementType")
         line = f"Billing account {account['id']} ({agreement or 'agreement unknown'})"
-        scopes = _scopes(account)
+        scopes, complete = _scopes(account)
         if scopes:
             line += f": subscriptions can be created under {', '.join(scopes)}."
         elif agreement in _SCOPES:
@@ -109,12 +154,15 @@ def _billing(run, answers, findings, by_hand):
         else:
             line += "."
         findings.append(line)
+        if not complete:
+            findings.append(f"The places under billing account {account['id']} may be "
+                            "incomplete, so none is suggested.")
     if len(accounts) > 1:
         findings.append("There are several billing accounts. Choose one for billing_id.")
         return
     agreement = _field(accounts[0], "agreementType")
-    scopes = _scopes(accounts[0])
-    if len(scopes) == 1:
+    scopes, complete = _scopes(accounts[0])
+    if len(scopes) == 1 and complete:
         answers["billing_id"] = scopes[0]
     elif agreement and agreement not in _SCOPES:
         answers["billing_id"] = accounts[0]["id"]

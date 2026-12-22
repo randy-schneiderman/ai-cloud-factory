@@ -1,4 +1,5 @@
 """`detect` on Azure, from sample output of `az`. No test calls a cloud."""
+import copy
 import json
 import sys
 from pathlib import Path
@@ -51,7 +52,24 @@ class Az:
         answer = self.answers[next(k for k in self.answers if prefix[:len(k)] == k)]
         if answer is None:
             raise fails(argv)
+        if prefix == ACCOUNTS:
+            expand = argv[argv.index("--expand") + 1].split(",") if "--expand" in argv else []
+            answer = [only_expanded(account, expand) for account in answer]
         return answer
+
+
+def only_expanded(account, expand):
+    """The account as the CLI gives it: the expanded fields only when they were asked for."""
+    account = copy.deepcopy(account)
+    for holder in (account, account.get("properties", {})):
+        if "enrollmentAccounts" not in expand:
+            holder.pop("enrollmentAccounts", None)
+        if "billingProfiles" not in expand:
+            holder.pop("billingProfiles", None)
+        elif "billingProfiles/invoiceSections" not in expand:
+            for profile in holder.get("billingProfiles", {}).get("value", []):
+                profile.pop("invoiceSections", None)
+    return account
 
 
 def said(lines, *words):
@@ -76,14 +94,40 @@ def test_signed_in_is_checked_first():
         facts(not_signed_in)
 
 
-@pytest.mark.parametrize("subscriptions", ["subscriptions-one", "subscriptions-none",
-                                           "subscriptions-other-tenant"])
+@pytest.mark.parametrize("subscriptions", ["subscriptions-one", "subscriptions-other-tenant"])
 def test_empty_tenant_is_new(subscriptions):
     found = facts(Az(subscriptions))
     assert found.starting_point == "new"
     assert found.answers["root_id"] == ROOT
     assert "parent_id" not in found.answers
     assert found.by_hand == []
+    (finding,) = said(found.findings, "Read 1 subscription")
+    assert "only if" in finding and "Reader" in finding and "Management Group Reader" in finding
+
+
+@pytest.mark.parametrize("subscriptions", ["subscriptions-none", "empty"])
+def test_no_visible_subscription_proves_nothing(subscriptions):
+    az = Az()
+    az.answers[SUBSCRIPTIONS] = [] if subscriptions == "empty" else sample(subscriptions)
+    found = facts(az)
+    assert found.starting_point == "existing"
+    assert said(found.findings, "cannot tell", "no subscription")
+
+
+def test_subscriptions_are_read_fresh():
+    az = Az()
+    facts(az)
+    (call,) = [argv for argv in az.calls if tuple(argv[:3]) == SUBSCRIPTIONS]
+    assert "--all" in call and "--refresh" in call
+
+
+@pytest.mark.parametrize("groups", ["groups-root", "groups-tree"])
+def test_subscriptions_that_cannot_be_refreshed_are_never_new(groups):
+    found = facts(Az(subscriptions=None, groups=groups))
+    assert found.starting_point == "existing"
+    assert said(found.findings, "subscriptions could not be read", "AuthorizationFailed")
+    assert bool(said(found.findings, "cannot tell")) == (groups == "groups-root")
+    assert not said(found.findings, "Read 0")
 
 
 @pytest.mark.parametrize("subscriptions, groups", [("subscriptions-two", "groups-root"),
@@ -144,14 +188,58 @@ def test_billing_fields_under_properties_are_read():
     assert facts(az).answers["billing_id"].endswith("/enrollmentAccounts/7654321")
 
 
-def test_billing_is_read_without_expand_if_that_fails():
-    az = Az(billing="billing-online")
+@pytest.mark.parametrize("billing, expands", [
+    ("billing-ea", ["enrollmentDetails,departments,enrollmentAccounts"]),
+    ("billing-mca", ["billingProfiles,billingProfiles/invoiceSections"]),
+    ("billing-several", ["enrollmentDetails,departments,enrollmentAccounts",
+                         "billingProfiles,billingProfiles/invoiceSections"]),
+    ("billing-online", []),
+])
+def test_accounts_are_read_plainly_then_expanded_per_agreement(billing, expands):
+    az = Az(billing=billing)
+    facts(az)
+    calls = [argv[4:-2] for argv in az.calls if tuple(argv[:4]) == ACCOUNTS]
+    assert calls == [[], *(["--expand", expand] for expand in expands)]
+
+
+@pytest.mark.parametrize("billing", ["billing-ea", "billing-mca"])
+def test_a_refused_expand_is_reported(billing):
+    az = Az(billing=billing)
 
     def run(argv):
         if "--expand" in argv:
             raise fails(argv)
         return az(argv)
-    assert facts(run).answers["billing_id"] == BILLING + "cccccccc-0000"
+    found = facts(run)
+    assert "billing_id" not in found.answers
+    assert said(found.findings, "--expand", "AuthorizationFailed")
+    assert said(found.findings, "no place to create subscriptions is visible")
+
+
+def profiles(az):
+    return az.answers[ACCOUNTS][0]["billingProfiles"]
+
+
+def more_profiles(az):
+    profiles(az)["hasMoreResults"] = True
+
+
+def more_sections(az):
+    profiles(az)["value"][0]["invoiceSections"]["hasMoreResults"] = True
+
+
+def a_profile_without_sections(az):
+    profiles(az)["value"].append({"id": "x", "name": "x"})
+
+
+@pytest.mark.parametrize("spoil", [more_profiles, more_sections, a_profile_without_sections])
+def test_an_incomplete_expansion_is_no_single_choice(spoil):
+    az = Az(billing="billing-mca")
+    spoil(az)
+    found = facts(az)
+    assert "billing_id" not in found.answers
+    assert said(found.findings, "may be incomplete")
+    assert said(found.findings, "invoiceSections/EEEE-FFFF-GGG-HHH")
 
 
 def test_several_billing_accounts():
