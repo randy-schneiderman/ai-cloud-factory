@@ -1,0 +1,10 @@
+schema: request/v1
+app: orders
+owner_group: team-orders
+team_repo: acme/orders
+team_repo_ids: { owner: "1234567", repository: "7654321" }
+cost_center: "1234"
+region: us-east-1
+environments:
+  dev: { place: workloads/nonprod }
+  prod: { place: workloads/prod }

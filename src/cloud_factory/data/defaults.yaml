@@ -1,0 +1,17 @@
+starting_point: new
+hierarchy: [platform, workloads/prod, workloads/nonprod]
+guardrails:
+  public_ip: denied
+  public_storage: denied
+  encryption_at_rest: required
+  identity_keys: denied
+  audit_logs: central
+  required_tags: [app, owner, environment, cost_center]
+naming:
+  boundary: "{org}-{app}-{env}"
+  resource: "{org}-{app}-{env}-{resource}"
+iam: { trusted: [], extra_access: [] }
+policies: []
+exceptions: []
+tags: {}
+networks: []

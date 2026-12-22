@@ -1,0 +1,38 @@
+# Defaults and a company's differences combined.
+schema: company/v1
+factory_version: 0.1.0
+company: acme
+cloud: aws
+starting_point: new
+org: { root_id: r-ab12, billing_id: "111122223333", audit_log_destination: "arn:aws:s3:::acme-audit-logs", account_email: "aws+{boundary}@acme.com" }
+mirror: { factory_repo: acme/cloud-factory }
+factory_state: { bucket: acme-factory-tfstate, prefix: factory/, region: us-east-1 }
+hierarchy: [platform, workloads/prod, workloads/nonprod]
+iam:
+  platform_group: platform-team
+  groups: { platform-team: id-platform, team-orders: id-orders, finance: id-finance }
+  trusted: [{ group: team-orders, boundaries: ["acme-orders-*"] }]
+  extra_access: [{ group: finance, role: billing_reader, place: platform }]
+guardrails:
+  allowed_regions: [us-east-1]
+  public_ip: denied
+  public_storage: denied
+  encryption_at_rest: required
+  identity_keys: denied
+  audit_logs: central
+  required_tags: [app, owner, environment, cost_center]
+policies: [{ name: deny-root, place: workloads/prod, file: policies/deny-root.json }]
+exceptions:
+  - { guardrail: public_ip, value: allowed, boundaries: [acme-orders-dev], reason: partner test, expires: 2027-01-31 }
+naming: { boundary: "{org}-{app}-{env}", resource: "{org}-{app}-{env}-{resource}" }
+tags: { managed_by: cloud-factory }
+networks:
+  - { name: shared-dev, env: dev, region: us-east-1, id: vpc-0abc, subnets: [subnet-0abc] }
+catalog:
+  sources:
+    - { name: public, url: "https://github.com/acme/cloud-factory-catalog.git" }
+  approved:
+    aws/api-postgres: { source: public, version: 0.1.0, locked: { backup_days: 30 } }
+platform_team:
+  discuss: "#platform-help"
+  work_items: { system: jira, project: PLAT, template: "https://example.com/work-item.md" }

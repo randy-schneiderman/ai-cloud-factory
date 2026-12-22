@@ -1,0 +1,30 @@
+schema: handoff/v1
+boundary: { cloud: aws, id: acme-orders-dev, cloud_id: "111122223333", app: orders, env: dev, region: us-east-1 }
+state: { bucket: acme-orders-dev-tfstate, prefix: apps/, region: us-east-1 }
+identity: { deploy_as: "arn:aws:iam::111122223333:role/deploy", auth: oidc }
+guardrails:
+  allowed_regions: { value: [us-east-1], enforced_by: cloud }
+  public_ip: { value: denied, enforced_by: cloud }
+  public_storage: { value: denied, enforced_by: cloud }
+  encryption_at_rest: { value: required, enforced_by: cloud }
+  identity_keys: { value: denied, enforced_by: cloud }
+  audit_logs: { value: central, enforced_by: cloud }
+  required_tags: { value: [app, owner, environment, cost_center], enforced_by: pipeline }
+naming: { pattern: "acme-orders-dev-{resource}" }
+tags: { app: orders, owner: team-orders, environment: dev, cost_center: "1234" }
+network: { id: vpc-0abc, subnets: [subnet-0abc] }
+permissions: { may_combine_solutions: false }
+catalog:
+  - item: aws/api-postgres
+    tier: solution
+    version: 1.2.0
+    fits: A container API with a managed Postgres database
+    needs_network: true
+    locked: { backup_days: 30 }
+    settings_schema:
+      type: object
+      additionalProperties: false
+      properties: { size: { enum: [small, large] }, backup_days: { type: integer } }
+platform_team:
+  discuss: "#platform-help"
+  work_items: { system: jira, project: PLAT, template: "https://example.com/work-item.md" }

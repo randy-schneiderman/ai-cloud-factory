@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "request/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "app",
+    "owner_group",
+    "team_repo",
+    "team_repo_ids",
+    "cost_center",
+    "region",
+    "environments"
+  ],
+  "properties": {
+    "schema": {
+      "const": "request/v1"
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+      "x-message": "must start with a lower-case letter and use only lower-case letters, digits and hyphens, not ending with a hyphen"
+    },
+    "owner_group": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "x-message": "must be a group name: lower-case letters, digits and hyphens, starting with a letter"
+    },
+    "team_repo": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "x-message": "must be written as owner/name"
+    },
+    "team_repo_ids": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner",
+        "repository"
+      ],
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9]+$",
+          "x-message": "must be the numeric ID, digits only, in quotes"
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9]+$",
+          "x-message": "must be the numeric ID, digits only, in quotes"
+        }
+      }
+    },
+    "cost_center": {
+      "type": "string",
+      "minLength": 1
+    },
+    "region": {
+      "type": "string",
+      "minLength": 1
+    },
+    "environments": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+        "x-message": "must start with a lower-case letter and use only lower-case letters, digits and hyphens, not ending with a hyphen"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "minLength": 1
+          },
+          "network": {
+            "type": "string",
+            "minLength": 1
+          },
+          "region": {
+            "type": "string",
+            "minLength": 1
+          },
+          "existing_id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "x-message": "must be a subscription ID, such as 00000000-0000-0000-0000-000000000000"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+schema: app/v1
+boundary: ./handoff.dev.yaml
+use:
+  - blueprint: aws/data-landing-zone
+    settings: { name: orders-data, size: small }

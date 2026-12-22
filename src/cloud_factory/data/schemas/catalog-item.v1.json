@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "catalog-item/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "item",
+    "tier",
+    "version",
+    "fits",
+    "needs_network",
+    "uses",
+    "outputs",
+    "settings"
+  ],
+  "properties": {
+    "schema": {
+      "const": "catalog-item/v1"
+    },
+    "item": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?$",
+      "x-message": "must be written as <cloud>/<name>, such as aws/api-postgres"
+    },
+    "tier": {
+      "enum": [
+        "module",
+        "solution",
+        "blueprint"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "x-message": "must be a version such as 1.2.0"
+    },
+    "fits": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\r\n]+$",
+      "x-message": "must be a single line"
+    },
+    "needs_network": {
+      "type": "boolean"
+    },
+    "uses": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?@[0-9]+\\.[0-9]+\\.[0-9]+$",
+        "x-message": "must be written as <cloud>/<name>@<version>"
+      },
+      "uniqueItems": true
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "settings": {
+      "type": "object"
+    }
+  }
+}
