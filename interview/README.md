@@ -3,7 +3,7 @@
 Instructions for a coding agent, of any make, helping a company's platform team write its
 **company spec**. The company cannot use the factory until that file exists.
 
-The questions are in [questions.yaml](questions.yaml). `company_from_answers` turns the answers
+The questions are in [questions.yaml](../src/cloud_factory/data/questions.yaml). `company_from_answers` turns the answers
 into a spec that holds only what differs from the factory's defaults.
 
 ## Rules
@@ -74,7 +74,7 @@ from pathlib import Path
 from cloud_factory.documents import dump_yaml, load_yaml
 from cloud_factory.interview import company_from_answers, summary
 
-questions = load_yaml(Path("interview/questions.yaml"))["questions"]
+questions = load_yaml(Path("src/cloud_factory/data/questions.yaml"))["questions"]
 answers = load_yaml(Path("answers.yaml"))
 target = Path("company.yaml")
 existing = load_yaml(target) if target.exists() else None

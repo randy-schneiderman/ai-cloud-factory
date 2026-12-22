@@ -1,9 +1,170 @@
 # cloud-factory
 
 An open-source, opinionated cloud factory for Azure, AWS and GCP. A company describes its
-organization in reviewed specs; the factory builds it and hands each team what it needs.
+organization in reviewed specs. The factory checks them and writes the Terraform root files and
+handoff files that build the organization and tell each team where and how it may build.
 
-Early work in progress, not proven in a live org. See
-[the design](docs/superpowers/specs/2026-12-22-cloud-factory-design.md).
+**Status: early work, not proven in a live org.** This is the cloud-independent core: spec
+formats, defaults, checks, the handoff file, Terraform root files and the interview. It is tested
+offline only. None of the files it writes has been run through Terraform or against a cloud.
 
 Licensed under [Apache 2.0](LICENSE).
+
+## Not built yet
+
+These come in later plans:
+
+- the cloud modules: `foundation`, `account`, `boundary` and the example solutions and
+  blueprints, on every cloud. Until then there is no public catalog, and the root files have
+  nothing to run. [The contracts](docs/contracts.md) say what each module must do.
+- the pipelines that run these commands
+- the examples and the guide for app agents
+
+## The four levels
+
+| Level | Azure | AWS | GCP |
+|---|---|---|---|
+| 1. Identity: how people sign in | Entra ID | IAM Identity Center | Cloud Identity |
+| 2. Company-wide policy and billing | Root management group, billing account | Organization root, management account | Organization, billing account |
+| 3. Inherited rules, by environment or business unit | Management groups | OUs | Folders |
+| 4. The boundary a team gets, one per app and environment | Subscription | Account | Project |
+
+## The repos
+
+| Repo | Holds | Owner |
+|---|---|---|
+| Factory (this one) | spec formats, interview, defaults, checks | open-source project |
+| Catalog | modules, solutions, blueprints | open-source project |
+| Company | company spec, boundary requests, published handoffs, optional private catalog | the company's platform team |
+| Team | app spec and a copy of its handoff file | the app team |
+
+A company runs its own mirror of the factory and the catalog, at a release it chose.
+
+More in [the design](docs/superpowers/specs/2026-12-22-cloud-factory-design.md).
+
+## First-time setup
+
+A person does this once, before the first run:
+
+- the factory's own two identities, one to plan and one to apply
+- the storage for the factory's own state, and for central audit logs
+- the groups, the identity service and, where needed, the shared networks
+- your mirrors of the factory and the catalog
+
+The full lists are in [the contracts](docs/contracts.md#first-time-setup) and
+[the interview guide](interview/README.md#first-time-setup).
+
+## The commands
+
+The factory needs Python 3.11 or later with PyYAML and jsonschema, and git. Installing the
+package also gives these commands the short name `cloud-factory`; the form below runs them from a
+copy of this repository without installing.
+
+Every command prints its result on stdout. Problems go to stderr, one per line, and then nothing
+is printed on stdout (a file you redirected to is left empty). The exit status is 0 on success, 1
+when something is rejected and 2 on wrong usage.
+
+The walk below is for a company on aws, run in the company's repository, with a checkout of the
+catalog in `../catalog`. It was run against a stand-in catalog made for the purpose.
+
+```sh
+export PYTHONPATH=../cloud-factory/src
+```
+
+### 1. Describe the company
+
+A coding agent asks the questions in [the interview guide](interview/README.md) and writes the
+answers to `answers.yaml`.
+
+```sh
+python3 -m cloud_factory.cli interview answers.yaml > company.yaml
+python3 -m cloud_factory.cli company company.yaml
+```
+
+`company` shows the effective settings: the defaults with your differences. To change a spec,
+answer only what changes, and write to a new file: redirecting onto the file that `--existing`
+reads would empty it first.
+
+```sh
+python3 -m cloud_factory.cli interview changes.yaml --existing company.yaml > company.new.yaml
+mv company.new.yaml company.yaml
+```
+
+`--questions PATH` asks other questions than the factory's own.
+
+### 2. Check the requests
+
+A team asks for boundaries in a request file, one per app.
+
+```sh
+python3 -m cloud_factory.cli requests company.yaml requests/orders.yaml
+```
+
+Give **every** request of the company at once. `requests` is the command that checks them
+together, for example that no two make the same boundary ID. `account`, `boundary` and `handoff`
+look only at the one request they are given.
+
+### 3. Build the organization and a boundary
+
+Each step writes a Terraform root. A pipeline applies it, then saves what
+`terraform output -json` prints in that root: the next step reads that file.
+
+```sh
+mkdir -p roots/foundation roots/account roots/boundary handoffs
+python3 -m cloud_factory.cli foundation company.yaml --catalog public=../catalog > roots/foundation/main.tf.json
+```
+
+After applying it, with its outputs in `places.json`:
+
+```sh
+python3 -m cloud_factory.cli account company.yaml requests/orders.yaml --env dev --places places.json --catalog public=../catalog > roots/account/main.tf.json
+```
+
+After applying that, with its outputs in `account.json`:
+
+```sh
+python3 -m cloud_factory.cli boundary company.yaml requests/orders.yaml --env dev --account account.json --catalog public=../catalog > roots/boundary/main.tf.json
+```
+
+After applying that, with its outputs in `outputs.json`:
+
+```sh
+python3 -m cloud_factory.cli handoff company.yaml requests/orders.yaml --env dev --account account.json --outputs outputs.json --catalog public=../catalog > handoffs/handoff.dev.yaml
+```
+
+The handoff is published to the team's repository. It holds no secrets, and an output marked
+sensitive is refused.
+
+- `--catalog NAME=PATH` gives a git checkout of the source `NAME` in `catalog.sources`. Repeat it
+  for each source that has approved items.
+- Exceptions to guardrails are judged by today's date in UTC. `account`, `boundary` and `handoff`
+  take `--today YYYY-MM-DD` to set another.
+- A policy's `file` is read relative to the folder of the company spec and must stay inside it.
+
+### 4. Check an app and write its root
+
+The team keeps its copy of the handoff beside its app spec, which names it. Here both are in
+`app/`.
+
+```sh
+cp handoffs/handoff.dev.yaml app/handoff.dev.yaml
+python3 -m cloud_factory.cli app app/app.yaml --published handoffs/handoff.dev.yaml --company company.yaml --catalog public=../catalog > app/main.tf.json
+```
+
+**`--published` and `--company` must come from the factory's own repository, not from the
+team's.** Every decision is taken from them. The team's copy of the handoff is only compared with
+the published one.
+
+### Check a catalog
+
+```sh
+python3 -m cloud_factory.cli catalog ../catalog
+```
+
+## Working on the factory
+
+Run the tests from this folder:
+
+```sh
+python3 -m pytest
+```

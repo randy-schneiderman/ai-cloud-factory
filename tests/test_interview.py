@@ -13,7 +13,7 @@ from cloud_factory.interview import company_from_answers, summary
 REPO = Path(__file__).parent.parent
 ANSWERS = Path(__file__).parent / "samples" / "answers"
 SAMPLES = ["azure-new", "azure-existing", "aws-new", "aws-existing", "gcp-new", "gcp-existing"]
-QUESTIONS = load_yaml(REPO / "interview" / "questions.yaml")["questions"]
+QUESTIONS = load_yaml(REPO / "src" / "cloud_factory" / "data" / "questions.yaml")["questions"]
 SCHEMA = json.loads(resources.files("cloud_factory").joinpath(
     "data", "schemas", "company.v1.json").read_text(encoding="utf-8"))
 # Set by the factory itself, never asked.
