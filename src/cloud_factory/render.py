@@ -51,7 +51,7 @@ def _missing(path):
     return f"{path}: is required but missing"
 
 
-def _state_problems(cloud, state, path):
+def state_problems(cloud, state, path):
     needed = _STATE_NEEDS.get(cloud)
     return [] if needed is None or state.get(needed) else [_missing(f"{path}.{needed}")]
 
@@ -118,7 +118,7 @@ def _factory_problems(company, name, approved):
     cloud = company["cloud"]
     item = f"{cloud}/{name}"
     return (([] if item in approved else [_missing(f"catalog.approved.{item}")])
-            + _state_problems(cloud, company["factory_state"], "factory_state"))
+            + state_problems(cloud, company["factory_state"], "factory_state"))
 
 
 def _factory_root(company, name, inputs, approved, folder, provider, outputs):
@@ -275,7 +275,7 @@ def render_app(handoff: dict, uses: list[Use]) -> dict:
     returned for it."""
     boundary = handoff["boundary"]
     cloud, cloud_id = boundary["cloud"], boundary["cloud_id"]
-    problems = _state_problems(cloud, handoff["state"], "state")
+    problems = state_problems(cloud, handoff["state"], "state")
     if problems:
         raise SpecError(problems)
     context = {key: handoff[key] for key in _CONTEXT}

@@ -1,0 +1,30 @@
+cloud: gcp
+starting_point: existing
+company: globex
+root_id: organizations/123456789012
+parent_id: folders/210987654321
+billing_id: 000000-000000-000000
+factory_repo: globex/cloud-factory
+state_bucket: globex-factory-tfstate
+state_prefix: factory/
+groups:
+  platform-team: platform@globex.example
+platform_group: platform-team
+audit_log_destination: storage.googleapis.com/globex-audit-logs
+hierarchy: [platform, retail/prod, retail/nonprod]
+policies:
+  - { name: no-serial-port, place: retail/prod, file: policies/no-serial-port.json }
+tags: { managed_by: cloud-factory }
+allowed_regions: [europe-west1]
+networks:
+  - name: shared-prod
+    env: prod
+    region: europe-west1
+    id: projects/globex-net/global/networks/shared
+    subnets: [projects/globex-net/regions/europe-west1/subnetworks/apps]
+catalog_sources:
+  - { name: public, url: "https://github.com/globex/cloud-factory-catalog.git" }
+discuss: "#platform-help"
+work_items_system: jira
+work_items_project: PLAT
+work_items_template: "https://example.com/work-item.md"

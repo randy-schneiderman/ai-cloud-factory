@@ -1,0 +1,30 @@
+cloud: azure
+starting_point: existing
+company: globex
+root_id: /providers/Microsoft.Management/managementGroups/00000000-0000-0000-0000-000000000000
+parent_id: /providers/Microsoft.Management/managementGroups/globex-factory
+billing_id: /providers/Microsoft.Billing/billingAccounts/1234567
+factory_repo: globex/cloud-factory
+state_bucket: tfstate
+state_prefix: ""
+state_storage_account: globexfactorytfstate
+groups:
+  platform-team: 11111111-1111-1111-1111-111111111111
+  finance: 33333333-3333-3333-3333-333333333333
+platform_group: platform-team
+extra_access:
+  - { group: finance, role: billing_reader, place: platform }
+audit_logs: local
+allowed_regions: [westeurope, northeurope]
+networks:
+  - name: shared-dev
+    env: dev
+    region: westeurope
+    id: /subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/shared
+    subnets: [/subscriptions/s/resourceGroups/net/providers/Microsoft.Network/virtualNetworks/shared/subnets/apps]
+catalog_sources:
+  - { name: public, url: "https://github.com/globex/cloud-factory-catalog.git" }
+discuss: "#platform-help"
+work_items_system: github
+work_items_project: globex/platform
+work_items_template: "https://example.com/work-item.md"

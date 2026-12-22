@@ -1,0 +1,330 @@
+# The interview, in the order to ask it. interview/README.md says how.
+#
+# id       the name the answer is given under
+# topic    the area the question belongs to
+# ask      what to ask, in plain words; reword it for the person if that helps
+# why      what the answer decides
+# writes   the setting of the company spec that the answer becomes, whole
+# only_if  ask only when these settings have these values
+questions:
+  - id: cloud
+    topic: provider
+    ask: "Which cloud is this company spec for: azure, aws or gcp?"
+    why: One company spec covers one cloud, and the defaults and later questions depend on it.
+    writes: cloud
+
+  - id: starting_point
+    topic: starting point
+    ask: >-
+      Is this a new organization that the factory sets up, or an existing one where it builds
+      under a new branch and leaves everything else alone? Answer new or existing.
+    why: In an existing organization the factory creates only below the branch you give it.
+    writes: starting_point
+
+  - id: root_id
+    topic: starting point
+    ask: >-
+      What is the ID of the top of your organization? aws: the organization root, such as
+      r-ab12. azure: the tenant root management group,
+      /providers/Microsoft.Management/managementGroups/<tenant ID>. gcp: organizations/123456789012.
+    why: The factory builds under it.
+    writes: org.root_id
+
+  - id: parent_id
+    topic: starting point
+    ask: >-
+      Under which branch should the factory build? aws: an OU, such as ou-ab12-11111111. azure:
+      a management group, /providers/Microsoft.Management/managementGroups/acme. gcp:
+      folders/123456789012.
+    why: The factory creates and changes things only below it.
+    writes: org.parent_id
+    only_if: {starting_point: existing}
+
+  - id: factory_repo
+    topic: starting point
+    ask: >-
+      Which repository is your own mirror of the factory, written as owner/name, such as
+      acme/cloud-factory?
+    why: Deploy identities trust only the pipeline in this repository.
+    writes: mirror.factory_repo
+
+  - id: state_bucket
+    topic: starting point
+    ask: >-
+      Where will the factory keep its own Terraform state? aws and gcp: the name of a bucket,
+      such as acme-factory-tfstate. azure: the name of a blob container, such as tfstate. It is
+      created by hand during first-time setup.
+    why: Every run of the factory reads and writes its state there.
+    writes: factory_state.bucket
+
+  - id: state_prefix
+    topic: starting point
+    ask: >-
+      Under which folder of it should the state go? Give folder names that each end in a slash,
+      such as factory/, or an empty answer for the top.
+    why: It keeps the factory's state apart from anything else in the same storage.
+    writes: factory_state.prefix
+
+  - id: state_region
+    topic: starting point
+    ask: >-
+      Which region is the state bucket in, such as us-east-1? It must also be the home region of
+      IAM Identity Center.
+    why: The factory signs in to the bucket and to Identity Center in this region.
+    writes: factory_state.region
+    only_if: {cloud: aws}
+
+  - id: state_storage_account
+    topic: starting point
+    ask: >-
+      Which storage account holds that container? Its name is 3 to 24 lower-case letters or
+      digits, such as acmefactorytfstate.
+    why: Azure finds a container through its storage account.
+    writes: factory_state.storage_account
+    only_if: {cloud: azure}
+
+  - id: state_resource_group
+    topic: starting point
+    ask: >-
+      Which resource group is that storage account in, such as acme-factory? This may be left
+      unanswered.
+    why: It helps the factory find the storage account.
+    writes: factory_state.resource_group
+    only_if: {cloud: azure}
+
+  - id: groups
+    topic: identity
+    ask: >-
+      Which groups of people does the factory need to know: the platform team, each team that
+      will ask for a boundary, and anyone who gets extra access or trust? Give each a short name
+      (lower-case letters, digits, hyphens) and the cloud's own ID. aws: the Identity Center
+      group ID, such as 906790d2-0000-0000-0000-000000000001. azure: the Entra group object ID,
+      a UUID. gcp: the group email, such as orders@acme.example. Answer as a map, such as
+      {platform-team: <ID>, team-orders: <ID>}.
+    why: >-
+      Specs name groups by these short names, and a name that is not listed here is rejected.
+      The groups must already exist; the factory does not create them.
+    writes: iam.groups
+
+  - id: platform_group
+    topic: identity
+    ask: "Which of those groups is the platform team?"
+    why: It can read every boundary.
+    writes: iam.platform_group
+
+  - id: billing_id
+    topic: billing
+    ask: >-
+      What should new boundaries be billed to? aws: the management account ID, such as
+      111122223333. gcp: the billing account ID, such as 000000-000000-000000. azure:
+      /providers/Microsoft.Billing/billingAccounts/<id> followed by /enrollmentAccounts/<id>
+      (Enterprise Agreement), /billingProfiles/<id>/invoiceSections/<id> (Microsoft Customer
+      Agreement), /customers/<id> (Microsoft Partner Agreement), or nothing when a person
+      supplies each subscription.
+    why: Each account, subscription or project is created under it.
+    writes: org.billing_id
+
+  - id: account_email
+    topic: billing
+    ask: >-
+      Which email pattern should new accounts use? It holds {boundary} exactly once, such as
+      aws+{boundary}@acme.com. Mail to every address it makes must reach you, and an address may
+      be at most 64 characters.
+    why: AWS needs a separate address for every account.
+    writes: org.account_email
+    only_if: {cloud: aws}
+
+  - id: hierarchy
+    topic: hierarchy
+    ask: >-
+      Which groups of workloads need rules, access or billing that differ from the others? From
+      the answer, propose a list of places such as platform, workloads/prod and
+      workloads/nonprod, explain why, and ask the person to confirm or change it.
+    why: >-
+      Places are the branches of the organization that policies and access are attached to. A
+      difference in rules, access or billing is the reason to have another branch.
+    writes: hierarchy
+
+  - id: trusted
+    topic: access
+    ask: >-
+      Is any team trusted to combine solutions into its own design, and in which boundaries?
+      Answer as a list, such as [{group: team-orders, boundaries: ["acme-orders-*"]}].
+    why: Everyone else uses blueprints, or one solution when no blueprint fits.
+    writes: iam.trusted
+
+  - id: extra_access
+    topic: access
+    ask: >-
+      Does anyone need read access beyond their own team's boundaries, such as auditors or
+      finance? Each entry has a group, a role (reader, auditor or billing_reader) and a place in
+      the hierarchy, such as [{group: finance, role: billing_reader, place: platform}].
+    why: The access covers every boundary at that place and below it. Every role is read-only.
+    writes: iam.extra_access
+
+  - id: policies
+    topic: policies
+    ask: >-
+      Do you have policies of your own to apply to a place in the hierarchy? Each entry has a
+      name, a place and a file in the company repo, such as
+      [{name: deny-root, place: workloads/prod, file: policies/deny-root.json}]. The file holds,
+      on aws: service control policy JSON; azure: the properties object of a policy definition
+      as JSON; gcp: Organization Policy v2 Policy JSON whose name is policies/<constraint>.
+    why: The factory applies them next to its own guardrails.
+    writes: policies
+
+  - id: exceptions
+    topic: policies
+    ask: >-
+      Does any boundary need an exception to a guardrail? Each entry needs the guardrail, the
+      value, the exact boundary names, a reason and an expiry date, such as
+      [{guardrail: public_ip, value: allowed, boundaries: [acme-orders-dev], reason: partner
+      test, expires: 2027-01-31}].
+    why: An exception is granted only here, by the platform team, and ends on its expiry date.
+    writes: exceptions
+
+  - id: public_ip
+    topic: security
+    ask: "May resources have public IP addresses? Answer denied or allowed."
+    why: Denied keeps services on the company network.
+    writes: guardrails.public_ip
+
+  - id: public_storage
+    topic: security
+    ask: "May storage be readable without signing in? Answer denied or allowed."
+    why: Denied stops data being published by mistake.
+    writes: guardrails.public_storage
+
+  - id: identity_keys
+    topic: security
+    ask: "May identities have long-lived keys? Answer denied or allowed."
+    why: Keys that do not expire are easy to leak and hard to notice.
+    writes: guardrails.identity_keys
+
+  - id: encryption_at_rest
+    topic: security
+    ask: "Must stored data be encrypted? Answer required or optional."
+    why: Required refuses unencrypted storage where the cloud does not already encrypt it.
+    writes: guardrails.encryption_at_rest
+
+  - id: audit_logs
+    topic: security
+    ask: "Should audit logs go to one central place, or stay in each boundary? Answer central or local."
+    why: Central logs cannot be removed by the team whose actions they record.
+    writes: guardrails.audit_logs
+
+  - id: audit_log_destination
+    topic: security
+    ask: >-
+      Where should central audit logs go? Ask this when audit logs are central, also when only an
+      exception makes them central. aws: an S3 bucket ARN, such as
+      arn:aws:s3:::acme-audit-logs. azure: a storage account resource ID,
+      /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Storage/storageAccounts/<name>.
+      gcp: a log sink destination, such as storage.googleapis.com/acme-audit-logs.
+    why: The storage is created by hand during first-time setup, and every boundary logs to it.
+    writes: org.audit_log_destination
+
+  - id: company
+    topic: naming
+    ask: >-
+      What short name should stand for the company in resource names? 2 to 12 lower-case letters
+      or digits, starting with a letter, such as acme.
+    why: It begins the name of every boundary and resource by default.
+    writes: company
+
+  - id: boundary_naming
+    topic: naming
+    ask: >-
+      How should accounts, subscriptions and projects be named? The pattern may use {org}, {app}
+      and {env}.
+    why: >-
+      Names must fit the cloud's limit: azure 64 characters, aws 50, gcp 6 to 30.
+    writes: naming.boundary
+
+  - id: resource_naming
+    topic: naming
+    ask: >-
+      How should resources inside a boundary be named? The pattern may use {org}, {app}, {env}
+      and {resource}.
+    why: Catalog items name what they create with it.
+    writes: naming.resource
+
+  - id: tags
+    topic: tags
+    ask: >-
+      Which tags should everything carry, with the same value everywhere? Answer as a map, such
+      as {managed_by: cloud-factory}. gcp: they are labels, so use only lower-case letters,
+      digits, hyphens and underscores, at most 63, and start each name with a letter.
+    why: They are put on every resource next to app, owner, environment and cost_center.
+    writes: tags
+
+  - id: required_tags
+    topic: tags
+    ask: >-
+      Which tags must every resource have? Every name other than app, owner, environment and
+      cost_center needs a value in the company's tags.
+    why: A request without a value for a required tag is rejected.
+    writes: guardrails.required_tags
+
+  - id: allowed_regions
+    topic: regions
+    ask: >-
+      In which regions may resources be created? Answer as a list. aws: such as [us-east-1].
+      azure: such as [eastus]. gcp: such as [us-east1].
+    why: Resources anywhere else are refused. There is no default, so this must be answered.
+    writes: guardrails.allowed_regions
+
+  - id: networks
+    topic: networks
+    ask: >-
+      Which company networks exist, for each environment and region? Each entry has a name, env,
+      region, id and subnets. aws: id vpc-0abc, subnets [subnet-0abc]. azure: id
+      /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/virtualNetworks/<name>,
+      subnets <id>/subnets/<name>. gcp: id projects/<host>/global/networks/<name>, subnets
+      projects/<host>/regions/<region>/subnetworks/<name>. On azure a network must be inside the
+      boundary's own subscription, so it is recorded after that boundary exists.
+    why: The factory creates no network. A request names one of these to use it.
+    writes: networks
+
+  - id: catalog_sources
+    topic: catalog
+    ask: >-
+      Where is your mirror of the catalog, and do you have a private catalog? Each entry has a
+      name and a git URL. The default items come from the source named public, such as
+      [{name: public, url: "https://github.com/acme/cloud-factory-catalog.git"}].
+    why: The factory reads every approved item from one of these.
+    writes: catalog.sources
+
+  - id: approved
+    topic: catalog
+    ask: >-
+      Is there a default catalog item teams should not use, or another one to approve? Answer as
+      a map of changes to the default list: <cloud>/<name> set to false removes an item, and
+      {source: <name>, version: x.y.z} approves one, with locked settings if wanted.
+    why: Teams can use only approved items, at the approved version.
+    writes: catalog.approved
+
+  - id: discuss
+    topic: platform team
+    ask: "Where do developers reach the platform team, such as #platform-help?"
+    why: The handoff tells developers to go there when the catalog does not fit.
+    writes: platform_team.discuss
+
+  - id: work_items_system
+    topic: platform team
+    ask: >-
+      Which system holds the platform team's work items, such as jira, azure-devops or github?
+    why: A developer's agent files or drafts a request there.
+    writes: platform_team.work_items.system
+
+  - id: work_items_project
+    topic: platform team
+    ask: "Which project or repository in it takes those requests?"
+    why: It is where the request is filed.
+    writes: platform_team.work_items.project
+
+  - id: work_items_template
+    topic: platform team
+    ask: "What is the address of the template such a request follows?"
+    why: The draft then has what the platform team needs.
+    writes: platform_team.work_items.template

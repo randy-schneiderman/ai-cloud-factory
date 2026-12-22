@@ -1,0 +1,29 @@
+cloud: aws
+starting_point: existing
+company: globex
+root_id: r-cd34
+parent_id: ou-cd34-11111111
+billing_id: "444455556666"
+account_email: cloud+{boundary}@globex.example
+factory_repo: globex/cloud-factory
+state_bucket: globex-factory-tfstate
+state_prefix: factory/
+state_region: eu-west-1
+groups:
+  platform-team: 906790d2-0000-0000-0000-000000000003
+platform_group: platform-team
+audit_log_destination: arn:aws:s3:::globex-audit-logs
+exceptions:
+  - { guardrail: public_ip, value: allowed, boundaries: [globex-shop-dev], reason: partner test, expires: 2027-01-31 }
+tags: { managed_by: cloud-factory }
+allowed_regions: [eu-west-1]
+networks:
+  - { name: shared-dev, env: dev, region: eu-west-1, id: vpc-0abc, subnets: [subnet-0abc] }
+catalog_sources:
+  - { name: public, url: "https://github.com/globex/cloud-factory-catalog.git" }
+approved:
+  aws/private-ai-docs: false
+discuss: "#platform-help"
+work_items_system: jira
+work_items_project: PLAT
+work_items_template: "https://example.com/work-item.md"

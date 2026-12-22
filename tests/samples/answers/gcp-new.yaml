@@ -1,0 +1,18 @@
+cloud: gcp
+company: acme
+root_id: organizations/123456789012
+billing_id: 000000-000000-000000
+factory_repo: acme/cloud-factory
+state_bucket: acme-factory-tfstate
+state_prefix: factory/
+groups:
+  platform-team: platform@acme.example
+platform_group: platform-team
+audit_log_destination: storage.googleapis.com/acme-audit-logs
+allowed_regions: [us-east1]
+catalog_sources:
+  - { name: public, url: "https://github.com/acme/cloud-factory-catalog.git" }
+discuss: "#platform-help"
+work_items_system: jira
+work_items_project: PLAT
+work_items_template: "https://example.com/work-item.md"
