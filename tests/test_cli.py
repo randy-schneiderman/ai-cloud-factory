@@ -580,6 +580,25 @@ def test_requests_takes_today(aws, ok, fail):
     assert "acme-orders-dev" in ok(*argv, "2027-01-01")
 
 
+def test_requests_notes_exceptions_that_match_none_of_them(aws, run, fail):
+    spec = load_yaml(aws.spec)
+    spec["exceptions"] = [
+        {"guardrail": "public_ip", "value": "allowed", "reason": "test",
+         "boundaries": boundaries, "expires": "2027-01-31"}
+        for boundaries in (["acme-orders-dev"], ["acme-orders-dve", "acme-orders-prod"],
+                           ["acme-billing-dev"])]
+    write(aws.spec, spec)
+    argv = ("requests", aws.spec, aws.request, "--today", TODAY)
+    code, out, err = run(*argv)
+    assert code == 0 and len(out.splitlines()) == 2
+    note = ("is not a boundary of the requests given; give the request that makes it, or check "
+            "the spelling")
+    assert err.splitlines() == [
+        f"note: {aws.spec}: exceptions[1].boundaries[0]: acme-orders-dve {note}",
+        f"note: {aws.spec}: exceptions[2].boundaries[0]: acme-billing-dev {note}"]
+    assert not any(line.startswith("note:") for line in fail(*argv[:3], aws.root / "gone.yaml"))
+
+
 def test_interview_summary(aws, ok, fail, tmp_path):
     answers = write(tmp_path / "answers.yaml", {"discuss": "#cloud"})
     spec = parse_yaml(ok("interview", answers, "--existing", aws.spec))

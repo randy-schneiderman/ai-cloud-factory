@@ -180,6 +180,44 @@ def test_tag_exception_ends_after_its_last_day(company, make_request):
         boundary_tags(company, b, today=DAY_AFTER)
 
 
+EXPIRED = ("; exceptions[1] of the company spec, which allowed this for acme-orders-dev, "
+           "expired after 2027-01-31")
+
+
+def with_other_exceptions(wanted):
+    """`wanted` second, among exceptions that never allowed the same."""
+    return [{**wanted, "boundaries": ["acme-orders-prod"], "expires": "2020-01-01"}, wanted,
+            exception("public_ip", "allowed")]
+
+
+def test_expired_region_exception_is_named(company, make_request):
+    company["exceptions"] = with_other_exceptions(exception("allowed_regions", ["eu-west-1"]))
+    dev = make_request(envs=["dev"], region="eu-west-1")
+    found = problems(lambda: expand_request(company, dev, today=DAY_AFTER))
+    assert found == ["region: eu-west-1 is not an allowed region" + EXPIRED]
+    dev["region"] = "eu-west-2"  # the exception never allowed this one
+    found = problems(lambda: expand_request(company, dev, today=DAY_AFTER))
+    assert found == ["region: eu-west-2 is not an allowed region"]
+
+
+def test_expired_tag_exception_is_named(company, make_request):
+    company["guardrails"]["required_tags"] = ["app", "team", "tier"]
+    company["exceptions"] = with_other_exceptions(exception("required_tags", ["app", "tier"]))
+    request = make_request(envs=["dev"])
+    missing = "is required but has no value for acme-orders-dev; add it to tags in the company spec"
+    assert problems(lambda: expand_request(company, request, today=DAY_AFTER)) == [
+        f"tags.team: {missing}{EXPIRED}", f"tags.tier: {missing}"]
+
+
+def test_the_exception_that_expired_last_is_named(company, make_request):
+    company["exceptions"] = [
+        {**exception("allowed_regions", ["eu-west-1"]), "expires": expires}
+        for expires in ("2026-01-01", "2027-01-31", "2025-01-01")]
+    request = make_request(envs=["dev"], region="eu-west-1")
+    assert problems(lambda: expand_request(company, request, today=DAY_AFTER)) == [
+        "region: eu-west-1 is not an allowed region" + EXPIRED]
+
+
 @pytest.mark.parametrize("cloud", ["aws", "azure"])
 @pytest.mark.parametrize("pattern,fault", [("1-{app}", "start with a letter"),
                                            ("-{app}", "start with a letter"),

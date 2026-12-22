@@ -93,9 +93,29 @@ def _tags(company, app, owner_group, env, cost_center):
             "cost_center": cost_center}
 
 
-def _tag_problems(required, tags, boundary_id):
+def _expired_note(company, boundary_id, guardrail, today, allowed):
+    """What to add to a problem that an exception kept away until it expired, if one did.
+
+    `allowed` says whether an exception's value did so. The one that expired last is named.
+    """
+    expired = [(exception["expires"], index)
+               for index, exception in enumerate(company["exceptions"])
+               if exception["guardrail"] == guardrail and boundary_id in exception["boundaries"]
+               and date.fromisoformat(exception["expires"]) < today
+               and allowed(exception["value"])]
+    if not expired:
+        return ""
+    expires, index = max(expired)
+    return (f"; exceptions[{index}] of the company spec, which allowed this for {boundary_id}, "
+            f"expired after {expires}")
+
+
+def _tag_problems(company, boundary_id, tags, today):
+    required = guardrails_for(company, boundary_id, today)["required_tags"]
     return [f"tags.{name}: is required but has no value for {boundary_id}; "
             "add it to tags in the company spec"
+            + _expired_note(company, boundary_id, "required_tags", today,
+                            lambda value: name not in value)
             for name in required if not tags.get(name, "").strip()]
 
 
@@ -123,16 +143,17 @@ def _expand(company, request, check_ids, today):
     for env, settings in request["environments"].items():
         path = f"environments.{env}"
         boundary_id = _boundary_id(company, request["app"], env)
-        guardrails = guardrails_for(company, boundary_id, today)
         if check_ids:
             problems += [f"{path}: {line}"
                          for line in _id_problems(company["cloud"], boundary_id)
                          + _email_problems(company, boundary_id)]
 
         region = settings.get("region", request["region"])
-        if region not in guardrails["allowed_regions"]:
+        if region not in guardrails_for(company, boundary_id, today)["allowed_regions"]:
             where = f"{path}.region" if "region" in settings else "region"
-            problems.append(f"{where}: {region} is not an allowed region")
+            note = _expired_note(company, boundary_id, "allowed_regions", today,
+                                 lambda value: region in value)
+            problems.append(f"{where}: {region} is not an allowed region{note}")
         if settings["place"] not in company["hierarchy"]:
             problems.append(f"{path}.place: {settings['place']} is not in hierarchy")
         existing_id = settings.get("existing_id")
@@ -146,7 +167,7 @@ def _expand(company, request, check_ids, today):
 
         tags = _tags(company, request["app"], request["owner_group"], env,
                      request["cost_center"])
-        problems += _tag_problems(guardrails["required_tags"], tags, boundary_id)
+        problems += _tag_problems(company, boundary_id, tags, today)
         problems += label_problems(company["cloud"], tags)
         boundaries.append(Boundary(
             id=boundary_id, cloud=company["cloud"], app=request["app"], env=env,
@@ -244,8 +265,8 @@ def account_id_problems(boundary: Boundary, cloud_id) -> list[str]:
 def boundary_tags(company: dict, b: Boundary, *, today: date | None = None) -> dict[str, str]:
     """The tags every resource in the boundary carries. Raises SpecError if one is missing."""
     tags = _tags(company, b.app, b.owner_group, b.env, b.cost_center)
-    required = guardrails_for(company, b.id, today or date.today())["required_tags"]
-    problems = _tag_problems(required, tags, b.id) + label_problems(company["cloud"], tags)
+    problems = (_tag_problems(company, b.id, tags, today or date.today())
+                + label_problems(company["cloud"], tags))
     if problems:
         raise SpecError(problems)
     return tags

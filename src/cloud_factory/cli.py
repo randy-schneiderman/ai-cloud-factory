@@ -1,7 +1,7 @@
 """The command line. It reads files, calls the other modules and prints.
 
 The result goes to stdout, and only when the command succeeds. Problems go to stderr, one per
-line. Exit status: 0 success, 1 rejected, 2 wrong usage.
+line. So do notes, which start with `note:` and reject nothing. Exit status: 0 success, 1 rejected, 2 wrong usage.
 """
 import argparse
 import json
@@ -210,6 +210,18 @@ def _each_file_once(paths):
     return kept, problems
 
 
+def _unmatched_exceptions(path, company, boundaries):
+    """A note for each boundary that an exception names and that `boundaries` does not have.
+
+    Not a problem, because the requests may be given in part.
+    """
+    known = {boundary.id for boundary in boundaries}
+    return [f"note: {path}: exceptions[{index}].boundaries[{position}]: {name} is not a boundary "
+            "of the requests given; give the request that makes it, or check the spelling"
+            for index, exception in enumerate(company["exceptions"])
+            for position, name in enumerate(exception["boundaries"]) if name not in known]
+
+
 def _run_requests(args):
     paths, problems = _each_file_once(args.requests)
     company, requests = None, {}
@@ -229,6 +241,7 @@ def _run_requests(args):
             problems += error.problems
     if problems:
         raise SpecError(problems)
+    _report(_unmatched_exceptions(args.spec, company, boundaries))
     return "".join(_visible(f"{b.id} app={b.app} env={b.env} region={b.region} "
                             f"place={b.place}") + "\n" for b in boundaries)
 
