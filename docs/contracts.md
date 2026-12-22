@@ -39,8 +39,9 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 - A module declares `required_providers` with its version limits. The root sets none.
 - A module has no `provider` or `backend` block.
 - The azurerm block sets `storage_use_azuread = true`: with `identity_keys` denied, storage
-  accounts refuse shared keys, so the provider reaches them with Entra ID. Identities that manage
-  blobs or queues need a data role for it.
+  accounts refuse shared keys, so the provider reaches them with Entra ID. Whoever manages blobs
+  or queues needs a data role: the deploy identity's two are granted by `boundary` (see
+  [Azure data roles](#azure-data-roles)).
 - aws and gcp apply the tags through `default_tags` and `default_labels`. azurerm has no such
   setting: azure modules set `tags` on each resource explicitly, and `location` from the
   boundary's `region`.
@@ -246,7 +247,7 @@ Nor can it grant a workload identity a role that could change any of these.
 | Cloud | Usual mechanism | Author's choice |
 |---|---|---|
 | aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider, the state bucket's configuration and the permissions boundary. The guardrail SCPs, which also protect the audit trail, are outside its reach. Shared subnets belong to the company's account, so it cannot change them | the exact policies |
-| azure | a custom role on the subscription (never plain `Contributor`), with the exclusions below; `Role Based Access Control Administrator` with a condition that allows only listed roles and bars its own principal; `Storage Blob Data Contributor` on the state container | how to stop it changing the identity, its federated credential and the storage account. A read-only lock on their resource group does it, but must be lifted to update them |
+| azure | a custom role on the subscription (never plain `Contributor`), with the exclusions below; `Role Based Access Control Administrator` with a condition that allows only listed roles and bars its own principal; `Storage Blob Data Contributor` and `Storage Queue Data Contributor` on the subscription | how to stop it changing the identity, its federated credential and the storage account. A read-only lock on their resource group does it, but must be lifted to update them |
 | gcp | named admin roles, none of which can change log sinks or grant one that can, never `roles/owner` or `roles/editor`; a condition limiting the roles it may grant; on the host project only use of the subnets, so firewall rules stay with the company | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy |
 
 - aws: `boundary` creates the permissions boundary policy `factory-permissions-boundary`. The
@@ -264,13 +265,41 @@ The role's `not_actions` hold at least:
 - `write` and `delete` of `Microsoft.Network/virtualNetworks`, `virtualNetworks/subnets`,
   `virtualNetworks/virtualNetworkPeerings`, `routeTables` and `routeTables/routes`
 
-`virtualNetworks/subnets/join/action` stays. A workload that must join a subnet, such as a
-cluster, gets a custom role made by `boundary` with only the join and read actions, not
-`Network Contributor`.
+`virtualNetworks/subnets/join/action` stays.
 
 Azure roles cannot tell who created a security group, so `networkSecurityGroups` stays allowed.
 The network team protects theirs with a read-only lock on their resource group, which the
 identity cannot remove. That joining still works under that lock is not yet proven live.
+
+#### Azure subnet join role
+
+A workload identity that must join a subnet, such as a cluster's, gets this role, never
+`Network Contributor`.
+
+- Name: `factory-subnet-join-<boundary.id>` (custom role names are unique in a tenant).
+- Made by `boundary`, with the subscription as its assignable scope. It holds only the subnet join
+  and network read actions.
+- Made even when `network` is `null`, so adding a network later needs no other change.
+- An item builds the name from `context.boundary.id` and looks it up at the subscription
+  (`context.boundary.cloud_id`).
+
+#### Azure data roles
+
+- `boundary` grants the deploy identity `Storage Blob Data Contributor` and
+  `Storage Queue Data Contributor` on the subscription, which is its own boundary. That covers its
+  state. It cannot grant itself any other.
+- An item that creates a workload identity grants it its own data roles.
+- These blob roles also let their holder delete a container, the state container included, through
+  the storage data API, which a lock does not stop.
+
+The roles the deploy identity may grant, listed in its condition, include at least:
+
+- `factory-subnet-join-<boundary.id>`
+- `Storage Blob Data Contributor`, `Storage Blob Data Reader`
+- `Storage Queue Data Contributor`, `Storage Queue Data Reader`,
+  `Storage Queue Data Message Processor`, `Storage Queue Data Message Sender`
+
+`boundary` may list more, but none that could change anything the deploy identity cannot.
 
 ## Network
 
