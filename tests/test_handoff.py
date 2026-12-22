@@ -3,13 +3,13 @@ from datetime import date
 
 import pytest
 
-from cloud_factory.boundaries import expand_request
+from cloud_factory.boundaries import expand_request, state_bucket_name
 from cloud_factory.documents import dump_yaml
 from cloud_factory.errors import SpecError
 from cloud_factory.handoff import build_handoff
 from cloud_factory.schemas import validate
 
-from conftest import TODAY
+from conftest import _PER_CLOUD, TODAY
 
 ENFORCED = ("allowed_regions", "public_ip", "public_storage", "identity_keys",
             "encryption_at_rest", "audit_logs", "required_tags")
@@ -144,6 +144,59 @@ def test_result_that_is_not_a_map_rejected(parts):
 def test_result_breaking_the_schema_rejected(parts):
     del parts["outputs"]["state"]["bucket"]
     assert "state.bucket: is required but missing" in problems_of(parts)
+
+
+def own_state(cloud):
+    """The state a boundary solution returns for acme-orders-dev."""
+    name = state_bucket_name(cloud, "acme-orders-dev")
+    if cloud == "azure":  # `bucket` is the container inside the storage account
+        return {"bucket": "tfstate", "prefix": "apps/", "storage_account": name}
+    return {"bucket": name, "prefix": "apps/"}
+
+
+# The field of `state` that names the storage, on each cloud.
+STORAGE = {"aws": "bucket", "azure": "storage_account", "gcp": "bucket"}
+
+
+@pytest.fixture
+def cloud_parts(parts, make_company, make_request):
+    """`parts` for acme-orders-dev on the given cloud."""
+    def make(cloud):
+        region = _PER_CLOUD[cloud]["region"]
+        company = make_company(cloud)
+        parts["company"] = company
+        parts["boundary"] = expand_request(
+            company, make_request(envs=("dev",), region=region), today=TODAY)[0]
+        parts["outputs"]["state"] = own_state(cloud)
+        return parts
+    return make
+
+
+@pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
+def test_state_in_the_boundarys_own_storage_accepted(cloud, cloud_parts):
+    assert build_handoff(**cloud_parts(cloud))["state"] == own_state(cloud)
+
+
+@pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
+def test_state_elsewhere_rejected(cloud, cloud_parts):
+    parts = cloud_parts(cloud)
+    field = STORAGE[cloud]
+    parts["outputs"]["state"][field] = state_bucket_name(cloud, "acme-orders-prod")
+    assert problems_of(parts) == [
+        f"state.{field}: must be {state_bucket_name(cloud, 'acme-orders-dev')}, "
+        "the boundary's own storage"]
+
+
+def test_azure_state_needs_the_storage_account(cloud_parts):
+    parts = cloud_parts("azure")
+    del parts["outputs"]["state"]["storage_account"]
+    assert problems_of(parts) == ["state.storage_account: is required but missing"]
+
+
+def test_wrong_storage_reported_with_other_state_problems(parts):
+    parts["outputs"]["state"].update(bucket="other", prefix="apps")
+    assert [problem.split(":")[0] for problem in problems_of(parts)] == [
+        "state.prefix", "state.bucket"]
 
 
 def mutable_ids(node):

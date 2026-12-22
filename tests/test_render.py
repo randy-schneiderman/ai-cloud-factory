@@ -7,6 +7,7 @@ from datetime import date
 import pytest
 
 from cloud_factory.apps import Use
+from cloud_factory.boundaries import state_bucket_name
 from cloud_factory.errors import SpecError
 from cloud_factory.render import (render_account, render_app, render_boundary,
                                   render_foundation, to_tf_json)
@@ -137,14 +138,16 @@ def test_backend_per_cloud(cloud, backend, must_have, render_cloud):
 
 def test_app_state_location(render_cloud):
     assert render_cloud("aws")["terraform"]["backend"]["s3"] == {
-        "bucket": "tfstate", "key": "apps/terraform.tfstate", "region": "us-east-1",
+        "bucket": "acme-orders-dev-tfstate", "key": "apps/terraform.tfstate",
+        "region": "us-east-1",
         "encrypt": True, "use_lockfile": True}
     assert render_cloud("azure")["terraform"]["backend"]["azurerm"] == {
-        "storage_account_name": "acmeordersdevstate", "container_name": "tfstate",
+        "storage_account_name": state_bucket_name("azure", "acme-orders-dev"),
+        "container_name": "tfstate",
         "resource_group_name": "acme-state", "key": "apps/terraform.tfstate",
         "subscription_id": "sub-1", "use_oidc": True, "use_azuread_auth": True}
     assert render_cloud("gcp")["terraform"]["backend"]["gcs"] == {
-        "bucket": "tfstate", "prefix": "apps"}
+        "bucket": "acme-orders-dev-tfstate", "prefix": "apps"}
 
 
 def test_factory_state_location(render_kind):

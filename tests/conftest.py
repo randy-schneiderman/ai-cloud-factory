@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from cloud_factory.apps import Use, check_app
-from cloud_factory.boundaries import expand_request
+from cloud_factory.boundaries import expand_request, state_bucket_name
 from cloud_factory.catalog import CatalogItem
 from cloud_factory.company import effective_company
 from cloud_factory.documents import dump_yaml, load_yaml
@@ -237,13 +237,13 @@ def boundaries(company, make_request):
     return expand_request(company, make_request(), today=TODAY)
 
 
-# The ID the cloud gives the boundary, and the handoff's state for its apps.
+# The ID the cloud gives the boundary, and what else its handoff's state holds.
 _RENDER = {
     "aws": {"cloud_id": "111122223333",
             "admin_role": "arn:aws:iam::111122223333:role/FactoryAdmin",
             "state": {"region": "us-east-1"}},
     "azure": {"cloud_id": "sub-1", "admin_role": None,
-              "state": {"storage_account": "acmeordersdevstate", "resource_group": "acme-state"}},
+              "state": {"resource_group": "acme-state"}},
     "gcp": {"cloud_id": "acme-orders-dev", "admin_role": None, "state": {}},
 }
 
@@ -278,8 +278,12 @@ def render_cloud(make_company, make_request):
         boundary = expand_request(company, make_request(envs=("dev",), region=region),
                                   today=TODAY)[0]
         item = _catalog_item("api-postgres", "solution", {}, cloud=cloud)
+        storage = state_bucket_name(cloud, boundary.id)
+        # On azure the storage is an account and `bucket` a container inside it.
+        where = ({"bucket": "tfstate", "storage_account": storage} if cloud == "azure"
+                 else {"bucket": storage})
         outputs = {
-            "state": {"bucket": "tfstate", "prefix": "apps/", **_RENDER[cloud]["state"]},
+            "state": {**where, "prefix": "apps/", **_RENDER[cloud]["state"]},
             "deploy_identity": {"deploy_as": "deployer", "auth": "oidc"},
             "enforced_by": dict.fromkeys(company["guardrails"], "cloud"),
         }

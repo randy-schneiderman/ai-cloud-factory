@@ -4,7 +4,7 @@ import re
 from datetime import date
 from fnmatch import fnmatchcase
 
-from .boundaries import Boundary, boundary_tags, network_of
+from .boundaries import Boundary, boundary_tags, network_of, state_bucket_name
 from .catalog import CatalogItem
 from .company import _FACTORY_ITEMS, guardrails_for
 from .errors import SpecError
@@ -38,6 +38,23 @@ def _result_problems(company, account, outputs):
         problems += _field_problems("outputs.enforced_by", outputs["enforced_by"],
                                     guardrails, guardrails)
     return problems
+
+
+def _storage_problems(boundary, state):
+    """The state must be in the storage made for this boundary, never in any other.
+
+    On azure that is the storage account, and `bucket` names a container inside it.
+    """
+    if not isinstance(state, dict):
+        return []  # the handoff schema says so
+    field = "storage_account" if boundary.cloud == "azure" else "bucket"
+    expected = state_bucket_name(boundary.cloud, boundary.id)
+    if field not in state:
+        # A missing `bucket` is the handoff schema's to report; it lets the other be left out.
+        return [f"state.{field}: is required but missing"] if field == "storage_account" else []
+    if state[field] != expected:
+        return [f"state.{field}: must be {expected}, the boundary's own storage"]
+    return []
 
 
 def _may_combine(company, boundary):
@@ -96,5 +113,11 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
         "catalog": _offered(boundary, approved),
         "platform_team": company["platform_team"],
     })
-    validate(handoff, "handoff")
+    problems = _storage_problems(boundary, handoff["state"])
+    try:
+        validate(handoff, "handoff")
+    except SpecError as error:
+        problems = error.problems + problems
+    if problems:
+        raise SpecError(problems)
     return handoff
