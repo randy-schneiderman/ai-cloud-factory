@@ -1,0 +1,9 @@
+[
+  {
+    "agreementType": "MicrosoftOnlineServicesProgram",
+    "displayName": "Example billing cccccccc-0000",
+    "id": "/providers/Microsoft.Billing/billingAccounts/cccccccc-0000",
+    "name": "cccccccc-0000",
+    "type": "Microsoft.Billing/billingAccounts"
+  }
+]

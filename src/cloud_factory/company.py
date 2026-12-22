@@ -33,6 +33,8 @@ _FOLDER = r"(?:[A-Za-z0-9._~+@-]|%[0-9A-Fa-f]{2})+"
 _SOURCE_URL = re.compile(
     rf"(https://|ssh://({_USER}@)?){_HOST}(:[0-9]+)?(/{_FOLDER})+"
     rf"|git@{_HOST}:{_FOLDER}(/{_FOLDER})+")
+# AWS nests at most five OU levels. Every cloud gets the same limit, so a tree can be reused.
+_MAX_DEPTH = 5
 _LABEL_ADVICE = "use only lower-case letters, digits, hyphens and underscores, at most 63"
 
 
@@ -154,6 +156,18 @@ def _place_problems(path, entries, hierarchy):
     return [f"{path}[{index}].place: {entry['place']} is not in hierarchy"
             for index, entry in _entries(entries)
             if isinstance(entry.get("place"), str) and entry["place"] not in hierarchy]
+
+
+def _depth_problems(company, hierarchy):
+    """Places nested deeper than the clouds allow."""
+    limit, reason = _MAX_DEPTH, ""
+    # On aws, the tree starts below org.parent_id, which is at least one level down already.
+    if company.get("cloud") == "aws" and company.get("starting_point") == "existing":
+        limit -= 1
+        reason = ", because org.parent_id already uses at least one of the five on aws"
+    return [f"hierarchy[{index}]: {place} is {place.count('/') + 1} levels deep; "
+            f"at most {limit} are allowed{reason}"
+            for index, place in enumerate(hierarchy or []) if place.count("/") >= limit]
 
 
 def _repeated_name_problems(path, entries):
@@ -297,7 +311,8 @@ def _reference_problems(company):
     iam = _map(company.get("iam"))
     extra_access = iam.get("extra_access")
     state = company.get("factory_state")
-    return (_place_problems("iam.extra_access", extra_access, hierarchy)
+    return (_depth_problems(company, hierarchy)
+            + _place_problems("iam.extra_access", extra_access, hierarchy)
             + _group_problems(iam)
             + _log_destination_problems(company)
             + _account_email_problems(company)

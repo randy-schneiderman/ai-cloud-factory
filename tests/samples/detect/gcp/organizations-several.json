@@ -1,0 +1,20 @@
+[
+  {
+    "creationTime": "2025-01-10T09:00:00.000Z",
+    "displayName": "example.com",
+    "lifecycleState": "ACTIVE",
+    "name": "organizations/123456789012",
+    "owner": {
+      "directoryCustomerId": "C00example"
+    }
+  },
+  {
+    "creationTime": "2025-01-10T09:00:00.000Z",
+    "displayName": "example.org",
+    "lifecycleState": "ACTIVE",
+    "name": "organizations/210987654321",
+    "owner": {
+      "directoryCustomerId": "C00example"
+    }
+  }
+]

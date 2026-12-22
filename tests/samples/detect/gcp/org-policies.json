@@ -1,0 +1,14 @@
+[
+  {
+    "booleanPolicy": "SET",
+    "constraint": "iam.disableServiceAccountKeyCreation",
+    "etag": "BwExample1=",
+    "listPolicy": "-"
+  },
+  {
+    "booleanPolicy": "-",
+    "constraint": "gcp.resourceLocations",
+    "etag": "BwExample2=",
+    "listPolicy": "SET"
+  }
+]

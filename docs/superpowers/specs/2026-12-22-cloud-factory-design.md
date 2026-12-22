@@ -42,7 +42,7 @@ An open-source, opinionated cloud factory for Azure, AWS and GCP. A company desc
 - **No ClickOps. This is a foundational principle.** People have read-only console access in every boundary, and every change goes through a spec and the pipeline. There is no emergency write access; urgent fixes use the same pipeline. The only planned exception is time-limited sandboxes, a later feature (section 11).
 - A few first-time setup steps may exist only in a provider's console. The interview uses the CLI wherever it can and lists any such steps explicitly. **[call]**
 - Terraform or the provider's native CLI only. No Bicep, ARM templates or CloudFormation.
-- CLI is used only for what must exist before Terraform can run: the first state bucket, the factory's own identity, the central log storage and, on AWS, the policy types enabled on the organization root. Everything else is Terraform. **[call]**
+- CLI is used only for what must exist before Terraform can run: the first state bucket, the factory's own identity, the central log storage, on AWS the policy types enabled on the organization root and, on GCP, a few APIs enabled in the project the factory's identity runs from. Everything else is Terraform. **[call]**
 - No stored cloud keys. Pipelines use short-lived federated credentials. **[call]**
 - The company spec never contains secrets.
 
@@ -302,6 +302,7 @@ It has the largest blast radius in the design.
 The owner approved the earlier text. These statements changed since, each for the reason given.
 
 - **Section 3:** the CLI also creates the central log storage and, on AWS, enables the policy types, because both must exist before the first run.
+- **Section 3:** on GCP the CLI also enables a few APIs in the project the factory's identity runs from, because they must be on before the first run.
 - **Section 4:** roots also hold `output` blocks, because the next step reads them.
 - **Section 4:** the same file needs the same date and earlier outputs too, because exceptions expire and later roots use what earlier ones return.
 - **Section 5:** the identity service and its groups must already exist, also in a new org, because the factory only refers to groups and does not create them.

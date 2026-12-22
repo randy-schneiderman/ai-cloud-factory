@@ -1,0 +1,15 @@
+[
+  {
+    "agreementType": "EnterpriseAgreement",
+    "displayName": "Example billing 1234567",
+    "id": "/providers/Microsoft.Billing/billingAccounts/1234567",
+    "name": "1234567",
+    "type": "Microsoft.Billing/billingAccounts",
+    "enrollmentAccounts": [
+      {
+        "accountName": "Example account",
+        "id": "/providers/Microsoft.Billing/billingAccounts/1234567/enrollmentAccounts/7654321"
+      }
+    ]
+  }
+]

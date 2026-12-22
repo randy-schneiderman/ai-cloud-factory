@@ -450,3 +450,26 @@ def test_a_repeated_place_does_not_hide_an_unknown_one(company_doc):
     company_doc["policies"] = [{"name": "p", "place": "nowhere", "file": "p.json"}]
     assert problems(company_doc) == ["hierarchy: lists the same entry twice",
                                      "policies[0].place: nowhere is not in hierarchy"]
+
+
+@pytest.mark.parametrize("cloud,starting_point,limit", [
+    ("azure", "new", 5), ("aws", "new", 5), ("gcp", "new", 5),
+    ("azure", "existing", 5), ("aws", "existing", 4), ("gcp", "existing", 5)])
+def test_hierarchy_is_at_most_five_deep(make_company, cloud, starting_point, limit):
+    company = make_company(cloud)
+    company["starting_point"] = starting_point
+    deepest = "/".join("abcde"[:limit])
+    company["hierarchy"] += [deepest]
+    assert _reference_problems(company) == []
+    company["hierarchy"] += [f"{deepest}/f"]
+    reason = (", because org.parent_id already uses at least one of the five on aws"
+              if limit == 4 else "")
+    assert _reference_problems(company) == [
+        f"hierarchy[{len(company['hierarchy']) - 1}]: {deepest}/f is {limit + 1} levels deep; "
+        f"at most {limit} are allowed{reason}"]
+
+
+def test_too_deep_a_hierarchy_is_rejected(company_doc):
+    company_doc["hierarchy"] = ["platform", "workloads/prod", "workloads/nonprod", "a/b/c/d/e/f"]
+    assert problems(company_doc) == [
+        "hierarchy[3]: a/b/c/d/e/f is 6 levels deep; at most 5 are allowed"]

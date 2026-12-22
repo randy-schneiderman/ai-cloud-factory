@@ -1,0 +1,24 @@
+[
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "lifecycleState": "ACTIVE",
+    "name": "acme-factory",
+    "projectId": "acme-factory",
+    "projectNumber": "111111111111",
+    "parent": {
+      "type": "organization",
+      "id": "123456789012"
+    }
+  },
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "lifecycleState": "ACTIVE",
+    "name": "example-web",
+    "projectId": "example-web",
+    "projectNumber": "444444444444",
+    "parent": {
+      "type": "folder",
+      "id": "345678901234"
+    }
+  }
+]

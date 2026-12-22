@@ -1,0 +1,17 @@
+[
+  {
+    "displayName": "Allowed locations",
+    "enforcementMode": "Default",
+    "id": "/providers/Microsoft.Management/managementGroups/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/policyAssignments/allowed-loc",
+    "name": "allowed-loc",
+    "scope": "/providers/Microsoft.Management/managementGroups/00000000-0000-0000-0000-000000000000",
+    "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/00000000-0000-0000-0000-000000000001",
+    "parameters": {
+      "listOfAllowedLocations": {
+        "value": [
+          "westeurope"
+        ]
+      }
+    }
+  }
+]

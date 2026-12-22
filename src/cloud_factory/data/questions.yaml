@@ -139,7 +139,8 @@ questions:
     ask: >-
       Which groups of workloads need rules, access or billing that differ from the others? From
       the answer, propose a list of places such as platform, workloads/prod and
-      workloads/nonprod, explain why, and ask the person to confirm or change it.
+      workloads/nonprod, explain why, and ask the person to confirm or change it. A path may be
+      at most five levels deep, and four in an existing aws organization.
     why: >-
       Places are the branches of the organization that policies and access are attached to. A
       difference in rules, access or billing is the reason to have another branch.

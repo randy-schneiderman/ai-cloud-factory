@@ -1,0 +1,14 @@
+{
+  "OrganizationalUnits": [
+    {
+      "Id": "ou-ab12-11111111",
+      "Arn": "arn:aws:organizations::111122223333:ou/o-exampleorg1/ou-ab12-11111111",
+      "Name": "Security"
+    },
+    {
+      "Id": "ou-ab12-22222222",
+      "Arn": "arn:aws:organizations::111122223333:ou/o-exampleorg1/ou-ab12-22222222",
+      "Name": "Sandbox"
+    }
+  ]
+}

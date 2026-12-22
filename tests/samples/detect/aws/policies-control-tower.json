@@ -1,0 +1,12 @@
+{
+  "Policies": [
+    {
+      "Id": "p-examplepol2",
+      "Arn": "arn:aws:organizations::111122223333:policy/o-exampleorg1/service_control_policy/p-examplepol2",
+      "Name": "aws-guardrails-AbCdEf",
+      "Description": "Guardrails applied to an organizational unit",
+      "Type": "SERVICE_CONTROL_POLICY",
+      "AwsManaged": false
+    }
+  ]
+}
