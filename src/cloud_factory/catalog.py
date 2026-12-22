@@ -20,6 +20,8 @@ _RESERVED_SETTINGS = ("source", "version", "providers", "count", "for_each", "de
 # Matched in full, so neither can be read by git as an option or lead out of the item's folder.
 _ITEM = re.compile(r"(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?")
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+# Setting and output names are written into Terraform as argument and attribute names.
+_TERRAFORM_NAME = re.compile(r"[a-z][a-z0-9_]*")
 # Settings are copied into the handoff file, so they cannot point anywhere, even at themselves.
 _REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef", "$defs", "$id", "$anchor",
                        "$dynamicAnchor", "$recursiveAnchor")
@@ -171,6 +173,20 @@ def _settings_problems(settings):
     return problems + _keyword_problems(settings, "settings")
 
 
+def _name_problems(doc):
+    """Setting and output names Terraform could not take, or would read as something else."""
+    named = []
+    settings = doc.get("settings")
+    if isinstance(settings, dict) and isinstance(settings.get("properties"), dict):
+        named += [(f"settings.properties.{name}", name) for name in settings["properties"]]
+    if isinstance(doc.get("outputs"), list):
+        named += [(f"outputs[{index}]", name) for index, name in enumerate(doc["outputs"])]
+    return [f"{path}: {name!r} must start with a lower-case letter and use only lower-case "
+            "letters, digits and underscores"
+            for path, name in named
+            if isinstance(name, str) and not _TERRAFORM_NAME.fullmatch(name)]
+
+
 def _item_problems(doc):
     problems = []
     try:
@@ -179,7 +195,7 @@ def _item_problems(doc):
         problems += error.problems
     if isinstance(doc.get("settings"), dict):
         problems += _settings_problems(doc["settings"])
-    return problems
+    return problems + _name_problems(doc)
 
 
 def _place_problems(doc, item, folder):

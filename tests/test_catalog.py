@@ -241,7 +241,7 @@ def test_values_and_setting_names_are_not_mistaken_for_keywords(catalog_repo):
     catalog_repo.release(API, "1.0.0", settings=settings(properties={
         "a": {"type": "object", "default": data, "const": data, "examples": [data],
               "enum": [data]},
-        "$ref": {"type": "string"}}))
+        "not": {"type": "string"}, "pattern": {"type": "string"}}))
     check_catalog(catalog_repo.path)
 
 
@@ -456,3 +456,24 @@ def test_word_boundaries_are_refused(pattern, catalog_repo):
     catalog_repo.write(API, settings=of_setting(type="string", pattern=pattern))
     found = problems(check_catalog, catalog_repo.path)
     assert any("properties.a.pattern: " in line for line in found)
+
+
+@pytest.mark.parametrize("name", ["Url", "database-host", "_url", "1url", "a b", "a.b",
+                                  "${url}", "url\n"])
+@pytest.mark.parametrize("place", ["settings", "outputs"])
+def test_names_terraform_cannot_take_are_refused(place, name, catalog_repo):
+    fields = ({"outputs": [name]} if place == "outputs" else
+              {"settings": {"type": "object", "additionalProperties": False,
+                            "properties": {name: {"type": "string"}}}})
+    catalog_repo.release("aws/solutions/api", "1.0.0", **fields)
+    with pytest.raises(SpecError) as error:
+        load_item(catalog_repo.path, URL, "aws/api", "1.0.0")
+    assert "lower-case letters, digits and underscores" in str(error.value)
+
+
+def test_names_terraform_can_take_are_accepted(catalog_repo):
+    catalog_repo.release("aws/solutions/api", "1.0.0", outputs=["url_2"],
+                         settings={"type": "object", "additionalProperties": False,
+                                   "properties": {"a1_b": {"type": "string"}}})
+    item = load_item(catalog_repo.path, URL, "aws/api", "1.0.0")
+    assert item.outputs == ("url_2",)
