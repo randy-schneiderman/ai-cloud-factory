@@ -2,7 +2,8 @@
 
 A root holds only `terraform`, `provider`, `module` and `output` blocks. Terraform can read any
 string in it as a template, so everything that comes from a spec, handoff or result is escaped,
-map keys included. The only expressions are the references to modules written here.
+map keys included. The only expressions are the references to modules written here. Backend
+settings are the exception to the escaping: see _root.
 
 Each cloud and account boundary has two factory roots, because Terraform cannot sign in to an
 account in the run that creates it: `account` makes it empty, `boundary` then fills it.
@@ -98,8 +99,10 @@ def _module(item, inputs):
 
 
 def _root(cloud, backend, provider, modules):
+    # The backend is not escaped: Terraform reads its settings literally, so an escape would
+    # become part of the name. The state schema also keeps `${` and `%{` out of them.
     return {"terraform": {"required_version": _REQUIRED_VERSION,
-                          "backend": {_BACKENDS[cloud]: _literal(backend)}},
+                          "backend": {_BACKENDS[cloud]: backend}},
             "provider": {_PROVIDERS[cloud]: _literal(provider)},
             "module": modules}
 

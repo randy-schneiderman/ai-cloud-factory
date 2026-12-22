@@ -1,3 +1,6 @@
+import json
+from importlib import resources
+
 import pytest
 
 from cloud_factory.documents import load_yaml, parse_yaml
@@ -213,3 +216,44 @@ def test_value_problems_for_a_schema_of_its_own(schema, value, message):
         assert found == []
     else:
         assert len(found) == 1 and found[0].startswith("use[0]: ") and message in found[0]
+
+
+# Where each kind of document keeps the location of a Terraform state.
+STATE_KEYS = {"company": "factory_state", "effective": "factory_state", "handoff": "state"}
+
+
+def state_of(kind, **values):
+    doc = sample(kind)
+    doc[STATE_KEYS[kind]].update(values)
+    return doc
+
+
+@pytest.mark.parametrize("kind", STATE_KEYS)
+@pytest.mark.parametrize("field,value", [
+    ("bucket", "acme.tf_state-1"), ("prefix", ""), ("prefix", "apps/"),
+    ("prefix", "Team.a/x_1-/"),
+    ("storage_account", "abc"), ("storage_account", "a" * 24), ("region", "us-east-1"),
+    ("resource_group", "Acme_(state).rg-1")])
+def test_usable_state_location_is_accepted(kind, field, value):
+    validate(state_of(kind, **{field: value}), kind)
+
+
+@pytest.mark.parametrize("kind", STATE_KEYS)
+@pytest.mark.parametrize("field,value", [
+    ("bucket", "Acme"), ("bucket", "-acme"), ("bucket", "a${b}"), ("bucket", "a\n"),
+    ("bucket", ""),
+    ("prefix", "apps"), ("prefix", "/"), ("prefix", "/apps/"), ("prefix", "a//"),
+    ("prefix", "../"), ("prefix", "a%{b}/"), ("prefix", "apps/\n"),
+    ("storage_account", "ab"), ("storage_account", "a" * 25), ("storage_account", "Abc"),
+    ("storage_account", "a-bc"), ("region", "US East"), ("region", "${x}"),
+    ("resource_group", "a b"), ("resource_group", "${x}")])
+def test_unusable_state_location_is_rejected(kind, field, value):
+    found = problems(state_of(kind, **{field: value}), kind)
+    assert [problem.split(":")[0] for problem in found] == [f"{STATE_KEYS[kind]}.{field}"]
+
+
+def test_company_and_handoff_describe_state_the_same_way():
+    schemas = resources.files("cloud_factory").joinpath("data", "schemas")
+    company, handoff = [json.loads(schemas.joinpath(f"{name}.v1.json").read_text())
+                        for name in ("company", "handoff")]
+    assert company["$defs"]["state"] == handoff["$defs"]["state"]

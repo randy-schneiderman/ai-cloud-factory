@@ -88,23 +88,32 @@ def test_app_modules_take_their_context_from_the_handoff(handoff, approved):
 
 def test_app_root_takes_nothing_from_the_handoff_as_an_expression(handoff, approved):
     handoff["boundary"].update(cloud_id=CODE, region=CODE, app=CODE)
-    handoff["state"].update(bucket=CODE, prefix=CODE, region=CODE)
     handoff["naming"]["pattern"] = CODE
     handoff["tags"] = {CODE: CODE}
     handoff["network"] = {"id": CODE, "subnets": [CODE]}
     item = replace(approved["aws/api-postgres"], source_url=CODE)
     doc = render_app(handoff, [Use("api_postgres", item, {})])
     assert expressions(doc) == []
-    assert doc["terraform"]["backend"]["s3"]["bucket"] == WRITTEN
     assert doc["provider"]["aws"]["default_tags"]["tags"] == {WRITTEN: WRITTEN}
     assert doc["module"]["api_postgres"]["source"].startswith(f"git::{WRITTEN}//")
+
+
+def test_backend_values_are_written_as_they_are(handoff, company, approved):
+    # Terraform reads backend settings literally, so an escape would become part of the name.
+    # The state schema keeps such text out; this shows the renderer does not rewrite it.
+    handoff["state"].update(bucket="a${b}", prefix="c%{d}/", region="e${f}")
+    app = render_app(handoff, [])["terraform"]["backend"]["s3"]
+    assert (app["bucket"], app["key"], app["region"]) == (
+        "a${b}", "c%{d}/terraform.tfstate", "e${f}")
+    company["factory_state"].update(bucket="a${b}")
+    factory = render_foundation(company, approved, TODAY)["terraform"]["backend"]["s3"]
+    assert factory["bucket"] == "a${b}"
 
 
 def test_factory_roots_escape_every_block(company, boundaries, approved):
     company["tags"] = {CODE: CODE}
     company["org"]["root_id"] = CODE
     company["mirror"]["factory_repo"] = CODE
-    company["factory_state"].update(bucket=CODE, prefix=CODE, region=CODE)
     approved = {name: replace(item, source_url=CODE) for name, item in approved.items()}
     boundary = replace(boundaries[0], app=CODE, region=CODE, team_repo=CODE,
                        owner_group=CODE, network={"id": CODE, "subnets": [CODE]})

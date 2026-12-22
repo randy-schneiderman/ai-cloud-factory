@@ -471,23 +471,32 @@
       "properties": {
         "bucket": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[a-z0-9][a-z0-9._-]*$",
+          "x-message": "must use only lower-case letters, digits, dots, hyphens and underscores, starting with a letter or digit"
         },
         "prefix": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9._-]*/)*$",
+          "x-message": "must be empty or folder names that each end in a slash, such as factory/"
         },
         "region": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[a-z0-9-]+$",
+          "x-message": "must use only lower-case letters, digits and hyphens"
         },
         "storage_account": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[a-z0-9]{3,24}$",
+          "x-message": "must be 3 to 24 lower-case letters or digits"
         },
         "resource_group": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._()-]+$",
+          "x-message": "must use only letters, digits, dots, hyphens, underscores and brackets"
         }
       }
     },
