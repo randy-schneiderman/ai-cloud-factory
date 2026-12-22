@@ -120,6 +120,40 @@ def test_a_project_in_a_folder_is_a_second_project():
     assert lone_and_factory.starting_point == "existing"
 
 
+def test_a_lone_project_in_a_folder_means_existing():
+    found = facts(projects=sample("projects")[1:])
+    assert found.starting_point == "existing"
+    assert "example-web" in text(found) and "not listed" in text(found)
+    assert "another organization" in text(found)
+    assert "no folder" not in text(found) and "factory's own" not in text(found)
+
+
+def test_a_project_in_a_listed_folder_is_not_called_unlisted():
+    found = facts(folders=sample("folders"), projects=sample("projects"))
+    assert "not listed" not in text(found)
+
+
+@pytest.mark.parametrize("name", ["sys-prod", "sys-1234", "sys-0000000000000000000000000a"])
+def test_a_project_named_like_apps_script_is_counted(name):
+    projects = sample("projects")[1:]
+    projects[0]["projectId"] = name
+    found = facts(projects=projects)
+    assert found.starting_point == "existing"
+    assert name in text(found) and "Apps Script" not in text(found)
+
+
+def test_long_lists_give_the_count_and_the_first_few():
+    folders = [{"displayName": f"team{n:02}", "name": f"folders/{1000 + n}"} for n in range(40)]
+    projects = [{"projectId": f"example-{n:02}", "projectNumber": str(n),
+                 "parent": {"type": "folder", "id": "7"}} for n in range(300)]
+    found = facts(folders=folders, projects=projects)
+    assert "40 folders" in text(found) and "300 projects" in text(found)
+    assert "team00 (folders/1000)" in text(found) and "example-00" in text(found)
+    assert "team39" not in text(found) and "example-299" not in text(found)
+    assert "and 35 more" in text(found) and "and 295 more" in text(found)
+    assert max(map(len, found.findings)) < 400
+
+
 def test_a_project_of_another_organization_is_not_counted():
     projects = sample("projects")
     projects[1]["parent"] = {"type": "organization", "id": "999999999999"}
@@ -201,6 +235,26 @@ def test_existing_org_policies_are_findings():
     assert "gcp.resourceLocations" in line
     assert "folders" in text(found) and "not read" in text(found)
     assert "policies" not in found.answers and "allowed_regions" not in found.answers
+
+
+def test_dry_run_policies_are_not_reported_as_set():
+    rows = sample("org-policies")
+    rows[0]["booleanPolicy"] = "DRY_RUN_SET"
+    rows[1]["listPolicy"] = "LIVE_AND_DRY_RUN_SET"
+    found = facts(policies=rows)
+    (dry,) = [line for line in found.findings if "dry run" in line]
+    assert "iam.disableServiceAccountKeyCreation" in dry and "not enforced" in dry
+    assert "gcp.resourceLocations" not in dry
+    (enforced,) = [line for line in found.findings if "already set" in line]
+    assert "gcp.resourceLocations" in enforced
+    assert "iam.disableServiceAccountKeyCreation" not in enforced
+
+
+def test_only_dry_run_policies():
+    rows = sample("org-policies")[:1]
+    rows[0]["booleanPolicy"] = "DRY_RUN_SET"
+    found = facts(policies=rows)
+    assert "already set" not in text(found) and "dry run" in text(found)
 
 
 def test_no_org_policy_on_the_organization():

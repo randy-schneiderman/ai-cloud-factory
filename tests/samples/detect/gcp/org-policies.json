@@ -1,26 +1,14 @@
 [
   {
-    "name": "organizations/123456789012/policies/iam.disableServiceAccountKeyCreation",
-    "spec": {
-      "etag": "BwExample=",
-      "rules": [
-        {
-          "enforce": true
-        }
-      ],
-      "updateTime": "2025-03-01T09:00:00Z"
-    }
+    "booleanPolicy": "SET",
+    "constraint": "iam.disableServiceAccountKeyCreation",
+    "etag": "BwExample1=",
+    "listPolicy": "-"
   },
   {
-    "name": "organizations/123456789012/policies/gcp.resourceLocations",
-    "spec": {
-      "etag": "BwExample=",
-      "rules": [
-        {
-          "enforce": true
-        }
-      ],
-      "updateTime": "2025-03-01T09:00:00Z"
-    }
+    "booleanPolicy": "-",
+    "constraint": "gcp.resourceLocations",
+    "etag": "BwExample2=",
+    "listPolicy": "SET"
   }
 ]

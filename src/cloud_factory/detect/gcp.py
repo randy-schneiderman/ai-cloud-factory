@@ -1,4 +1,6 @@
 """What a Google Cloud organization already has. Not proven against a live organization."""
+import re
+
 from ..errors import SpecError
 from . import Detection
 
@@ -18,6 +20,9 @@ _APIS = tuple(f"{name}.googleapis.com" for name in (
 
 # Google makes this folder itself, for the projects behind Apps Script.
 _SYSTEM_FOLDER = "system-gsuite"
+_SCRIPT_ID = re.compile(r"sys-[0-9]{26}")
+
+_SHOWN = 5  # names given of a long list
 
 
 def _list(run, command, *options):
@@ -33,6 +38,11 @@ def _named(resources):
     return ", ".join(f"{one.get('displayName', '?')} ({one['name']})" for one in resources)
 
 
+def _first(names):
+    more = len(names) - _SHOWN
+    return ", ".join(names[:_SHOWN]) + (f" and {more} more" if more > 0 else "")
+
+
 def _projects(projects, organization):
     """The projects of the organization, those of Apps Script, and those outside it."""
     inside, scripts, outside = [], [], []
@@ -42,7 +52,7 @@ def _projects(projects, organization):
         parent = project.get("parent") or {}
         if parent.get("type") == "folder":
             # The list does not say which organization a folder is in, so it counts.
-            (scripts if project["projectId"].startswith("sys-") else inside).append(project)
+            (scripts if _SCRIPT_ID.fullmatch(project["projectId"]) else inside).append(project)
         elif parent.get("type") == "organization" and str(parent.get("id")) == organization:
             inside.append(project)
         else:
@@ -66,12 +76,21 @@ def _tree(run, organization, projects, findings):
     if outside:
         findings.append(f"Not counted: {_count(outside)} outside the organization.")
     if folders:
-        findings.append(f"Folders directly under the organization: {_named(folders)}. Folders "
-                        "inside them were not read.")
+        names = [_named([folder]) for folder in folders]
+        findings.append(f"{_count(folders, 'folder')} directly under the organization: "
+                        f"{_first(names)}. Folders inside them were not read.")
     if inside:
-        ids = ", ".join(project["projectId"] for project in inside)
-        findings.append(f"Projects seen in the organization: {ids}.")
-    if folders or len(inside) > 1:
+        ids = [project["projectId"] for project in inside]
+        findings.append(f"{_count(inside)} seen in the organization: {_first(ids)}.")
+    in_folders = [project for project in inside if project["parent"]["type"] == "folder"]
+    seen = {_number(folder["name"]) for folder in listed}
+    unlisted = [project["projectId"] for project in in_folders
+                if str(project["parent"].get("id")) not in seen]
+    if unlisted:
+        findings.append(f"{_count(unlisted)} in a folder that was not listed: {_first(unlisted)}. "
+                        "Such a folder may be inside another one, or belong to another "
+                        "organization.")
+    if folders or in_folders or len(inside) > 1:
         findings.append("This looks like an organization in use. Choose the folder the factory "
                         "builds under and give it as parent_id, such as folders/123456789012.")
         return "existing"
@@ -110,12 +129,20 @@ def _policies(run, organization, findings):
     except SpecError as error:
         findings.append(f"Organization policies could not be read: {error}")
         return
-    names = [_number(policy.get("name") or policy.get("constraint", "?")) for policy in policies]
+    # Each row says SET, DRY_RUN_SET, LIVE_AND_DRY_RUN_SET or - for both kinds of rule.
+    names, dry_run = [], []
+    for row in policies:
+        states = {row.get("listPolicy"), row.get("booleanPolicy")}
+        only_dry_run = "DRY_RUN_SET" in states and not states & {"SET", "LIVE_AND_DRY_RUN_SET"}
+        (dry_run if only_dry_run else names).append(row["constraint"])
+    if dry_run:
+        findings.append("Organization policies only in dry run on the organization, so not "
+                        f"enforced: {', '.join(dry_run)}.")
     if names:
         findings.append(f"Organization policies already set on the organization: "
                         f"{', '.join(names)}. What is below it inherits them unless it sets "
                         "its own.")
-    else:
+    elif not dry_run:
         findings.append("No organization policy was seen on the organization itself.")
     findings.append("Policies set on folders and projects were not read.")
 
