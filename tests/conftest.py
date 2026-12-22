@@ -1,13 +1,20 @@
+import copy
 import os
 import subprocess
+from datetime import date
 from pathlib import Path
 
 import pytest
 
+from cloud_factory.boundaries import expand_request
+from cloud_factory.catalog import CatalogItem
 from cloud_factory.company import effective_company
 from cloud_factory.documents import dump_yaml, load_yaml
+from cloud_factory.handoff import build_handoff
 
 SAMPLES = Path(__file__).parent / "samples"
+# The day the handoff fixtures are built on.
+TODAY = date(2026, 12, 22)
 
 
 def sample(name: str) -> dict:
@@ -149,3 +156,74 @@ class CatalogRepo:
 @pytest.fixture
 def catalog_repo(tmp_path):
     return CatalogRepo(tmp_path / "catalog")
+
+
+def _catalog_item(name, tier, settings, **fields):
+    """An approved AWS item. `settings` are the properties of its settings schema."""
+    values = {"version": "1.0.0", "fits": f"A {name}", "needs_network": False, "uses": (),
+              "outputs": (), "locked": {}}
+    values.update(fields)
+    return CatalogItem(
+        item=f"aws/{name}", tier=tier, path=f"aws/{tier}s/{name}",
+        source_url="https://example.com/catalog.git",
+        settings={"type": "object", "additionalProperties": False, "properties": settings},
+        **values)
+
+
+@pytest.fixture
+def approved():
+    """Approved AWS items by name: every tier, and the items the factory runs itself."""
+    text = {"type": "string"}
+    items = [
+        _catalog_item("api-postgres", "solution",
+                      {"size": {"enum": ["small", "large"]}, "backup_days": {"type": "integer"},
+                       "allowed_client": text},
+                      version="1.2.0", fits="A container API with a managed Postgres database",
+                      needs_network=True, outputs=("database_host",),
+                      locked={"backup_days": 30}),
+        _catalog_item("vm-backup", "solution", {"database_host": text},
+                      needs_network=True, outputs=("instance_id",)),
+        _catalog_item("data-landing-zone", "blueprint", {"name": text},
+                      outputs=("bucket_name",)),
+        _catalog_item("private-ai-docs", "blueprint", {"name": text}),
+        _catalog_item("postgres", "module", {}),
+        _catalog_item("foundation", "solution", {}),
+        _catalog_item("account", "solution", {}),
+        _catalog_item("boundary", "solution", {}),
+    ]
+    return {item.item: item for item in items}
+
+
+@pytest.fixture
+def build(company, make_request, approved):
+    """Build the handoff of acme-orders-dev on AWS.
+
+    `trusted` replaces the company's trusted developers. `outputs_extra` is added to what the
+    boundary solution returned.
+    """
+    def make(trusted=None, outputs_extra=None, today=TODAY) -> dict:
+        settings = copy.deepcopy(company)
+        if trusted is not None:
+            settings["iam"]["trusted"] = trusted
+        settings["networks"] = [{"name": "shared-dev", "env": "dev", "region": "us-east-1",
+                                 "id": "vpc-0abc", "subnets": ["subnet-0abc"]}]
+        boundary = expand_request(settings, make_request(envs=("dev",), network="shared-dev"),
+                                  today=today)[0]
+        account = {"cloud_id": "111122223333",
+                   "admin_role": "arn:aws:iam::111122223333:role/factory-admin"}
+        outputs = {
+            "state": {"bucket": "acme-orders-dev-tfstate", "prefix": "apps/",
+                      "region": "us-east-1"},
+            "deploy_identity": {"deploy_as": "arn:aws:iam::111122223333:role/deploy",
+                                "auth": "oidc"},
+            "enforced_by": {name: "pipeline" if name == "required_tags" else "cloud"
+                            for name in settings["guardrails"]},
+        }
+        outputs.update(outputs_extra or {})
+        return build_handoff(settings, boundary, account, outputs, approved, today)
+    return make
+
+
+@pytest.fixture
+def handoff(build):
+    return build()

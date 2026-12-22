@@ -1,0 +1,99 @@
+"""The handoff file: all a team's agent reads to know where and how it may build."""
+import copy
+import re
+from datetime import date
+from fnmatch import fnmatchcase
+
+from .boundaries import Boundary, boundary_tags
+from .catalog import CatalogItem
+from .company import _FACTORY_ITEMS, guardrails_for
+from .errors import SpecError
+from .schemas import validate
+
+_ACCOUNT_REQUIRED = ("cloud_id",)
+_ACCOUNT_ALLOWED = ("cloud_id", "admin_role")  # admin_role is for the factory only
+_OUTPUTS = ("state", "deploy_identity", "enforced_by")
+
+
+def _field_problems(path, node, required, allowed):
+    """Fields missing from a module's result, and fields it should not have.
+
+    Only names are reported: the value of an unexpected field could be a secret.
+    """
+    if not isinstance(node, dict):
+        return [f"{path}: must be a set of named settings"]
+    return ([f"{path}.{name}: is required but missing" for name in required if name not in node]
+            + [f"{path}.{name}: is not a known field" for name in node if name not in allowed])
+
+
+def _result_problems(company, account, outputs):
+    """What is wrong with the outer shape of the two modules' results.
+
+    The handoff schema checks what is inside `state` and `deploy_identity`.
+    """
+    problems = (_field_problems("account", account, _ACCOUNT_REQUIRED, _ACCOUNT_ALLOWED)
+                + _field_problems("outputs", outputs, _OUTPUTS, _OUTPUTS))
+    if isinstance(outputs, dict) and "enforced_by" in outputs:
+        guardrails = company["guardrails"]
+        problems += _field_problems("outputs.enforced_by", outputs["enforced_by"],
+                                    guardrails, guardrails)
+    return problems
+
+
+def _may_combine(company, boundary):
+    """Whether the boundary's owners are trusted developers there."""
+    return any(trust["group"] == boundary.owner_group
+               and any(fnmatchcase(boundary.id, pattern) for pattern in trust["boundaries"])
+               for trust in company["iam"]["trusted"])
+
+
+def _naming_pattern(company, boundary):
+    """The resource naming pattern with everything but `{resource}` filled in."""
+    values = {"org": company["company"], "app": boundary.app, "env": boundary.env}
+    return re.sub(r"\{(org|app|env)\}", lambda match: values[match[1]],
+                  company["naming"]["resource"])
+
+
+def _offered(boundary, approved):
+    """The items a team may use, blueprints first, then by name."""
+    factory_items = {f"{boundary.cloud}/{name}" for name in _FACTORY_ITEMS}
+    items = [item for item in approved.values()
+             if item.tier != "module" and item.item not in factory_items]
+    return [{"item": item.item, "tier": item.tier, "version": item.version, "fits": item.fits,
+             "needs_network": item.needs_network, "locked": item.locked,
+             "settings_schema": item.settings}
+            for item in sorted(items, key=lambda item: (item.tier, item.item))]
+
+
+def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dict,
+                  approved: dict[str, CatalogItem], today: date) -> dict:
+    """The handoff of one boundary, sharing nothing with the arguments.
+
+    `company` is the effective settings, `account` the account solution's result and `outputs`
+    the boundary solution's. Raises SpecError if a result is not what the handoff needs.
+    """
+    problems = _result_problems(company, account, outputs)
+    if problems:
+        raise SpecError(problems)
+    guardrails = guardrails_for(company, boundary.id, today)
+    network = None
+    if boundary.network is not None:
+        network = {"id": boundary.network["id"], "subnets": boundary.network["subnets"]}
+    handoff = copy.deepcopy({
+        "schema": "handoff/v1",
+        "boundary": {"cloud": boundary.cloud, "id": boundary.id,
+                     "cloud_id": account["cloud_id"], "app": boundary.app,
+                     "env": boundary.env, "region": boundary.region},
+        "state": outputs["state"],
+        "identity": outputs["deploy_identity"],
+        "guardrails": {name: {"value": value, "enforced_by": outputs["enforced_by"][name]}
+                       for name, value in guardrails.items()},
+        "naming": {"pattern": _naming_pattern(company, boundary)},
+        "tags": boundary_tags(company, boundary, today=today),
+        "network": network,
+        "permissions": {"may_combine_solutions": _may_combine(company, boundary)},
+        "catalog": _offered(boundary, approved),
+        "platform_team": company["platform_team"],
+    })
+    validate(handoff, "handoff")
+    return handoff

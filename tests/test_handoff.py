@@ -1,0 +1,168 @@
+import copy
+from datetime import date
+
+import pytest
+
+from cloud_factory.boundaries import expand_request
+from cloud_factory.documents import dump_yaml
+from cloud_factory.errors import SpecError
+from cloud_factory.handoff import build_handoff
+from cloud_factory.schemas import validate
+
+from conftest import TODAY
+
+ENFORCED = ("allowed_regions", "public_ip", "public_storage", "identity_keys",
+            "encryption_at_rest", "audit_logs", "required_tags")
+
+
+@pytest.fixture
+def parts(company, make_request, approved):
+    """The arguments of build_handoff, for tests that change one of them."""
+    boundary = expand_request(company, make_request(envs=("dev",)), today=TODAY)[0]
+    return {
+        "company": company,
+        "boundary": boundary,
+        "account": {"cloud_id": "111122223333", "admin_role": None},
+        "outputs": {
+            "state": {"bucket": "acme-orders-dev-tfstate", "prefix": "apps/"},
+            "deploy_identity": {"deploy_as": "deployer", "auth": "oidc"},
+            "enforced_by": {name: "cloud" for name in ENFORCED},
+        },
+        "approved": approved,
+        "today": TODAY,
+    }
+
+
+def problems_of(parts):
+    with pytest.raises(SpecError) as caught:
+        build_handoff(**parts)
+    return caught.value.problems
+
+
+def test_handoff_is_valid_and_complete(handoff):
+    validate(handoff, "handoff")
+    assert handoff["boundary"] == {
+        "cloud": "aws", "id": "acme-orders-dev", "cloud_id": "111122223333",
+        "app": "orders", "env": "dev", "region": "us-east-1"}
+    assert handoff["guardrails"]["public_ip"] == {"value": "denied", "enforced_by": "cloud"}
+    assert handoff["guardrails"]["required_tags"]["enforced_by"] == "pipeline"
+    assert handoff["state"]["bucket"] == "acme-orders-dev-tfstate"
+    assert handoff["identity"]["deploy_as"] == "arn:aws:iam::111122223333:role/deploy"
+    assert handoff["naming"] == {"pattern": "acme-orders-dev-{resource}"}
+    assert handoff["tags"]["environment"] == "dev"
+    assert handoff["platform_team"]["discuss"] == "#platform-help"
+
+
+def test_admin_role_never_appears(handoff):
+    assert "factory-admin" not in dump_yaml(handoff)
+
+
+def test_catalog_entry_carries_the_item(handoff):
+    entry = next(i for i in handoff["catalog"] if i["item"] == "aws/api-postgres")
+    assert entry["version"] == "1.2.0"
+    assert entry["needs_network"] is True
+    assert entry["locked"] == {"backup_days": 30}
+    assert entry["settings_schema"]["additionalProperties"] is False
+
+
+def test_blueprints_listed_before_solutions(handoff):
+    tiers = [i["tier"] for i in handoff["catalog"]]
+    assert tiers == sorted(tiers)            # "blueprint" sorts before "solution"
+    assert [i["item"] for i in handoff["catalog"]] == [
+        "aws/data-landing-zone", "aws/private-ai-docs", "aws/api-postgres", "aws/vm-backup"]
+
+
+def test_factory_internals_not_offered(handoff):
+    names = {i["item"] for i in handoff["catalog"]}
+    assert not names & {"aws/foundation", "aws/account", "aws/boundary"}
+    assert all(i["tier"] != "module" for i in handoff["catalog"])
+
+
+def test_network_is_only_id_and_subnets(handoff):
+    assert handoff["network"] == {"id": "vpc-0abc", "subnets": ["subnet-0abc"]}
+
+
+def test_no_network(parts):
+    assert build_handoff(**parts)["network"] is None
+
+
+@pytest.mark.parametrize("group,pattern,expected", [
+    ("team-orders", "acme-orders-*", True), ("team-orders", "acme-billing-*", False),
+    ("team-other", "*", False), ("team-orders", "ACME-ORDERS-*", False)])
+def test_combining_needs_group_and_boundary_match(group, pattern, expected, build):
+    handoff = build(trusted=[{"group": group, "boundaries": [pattern]}])
+    assert handoff["permissions"]["may_combine_solutions"] is expected
+
+
+def test_exceptions_and_tags_follow_the_given_day(parts):
+    # Long expired by the real date, so only the given day can make this build.
+    parts["company"]["guardrails"]["required_tags"].append("data_class")
+    parts["company"]["exceptions"] = [{
+        "guardrail": "required_tags", "value": ["app"], "boundaries": ["acme-orders-dev"],
+        "reason": "test", "expires": "2000-01-01"}]
+    parts["today"] = date(2000, 1, 1)
+    assert build_handoff(**parts)["guardrails"]["required_tags"]["value"] == ["app"]
+
+
+def test_unexpected_output_fields_rejected(build):
+    with pytest.raises(SpecError):
+        build(outputs_extra={"secret_key": "x"})
+
+
+@pytest.mark.parametrize("path", [
+    ("account",), ("outputs",), ("outputs", "state"), ("outputs", "deploy_identity")])
+def test_unexpected_field_named_but_not_shown(parts, path):
+    node = parts
+    for key in path:
+        node = node[key]
+    node["secret_key"] = "hunter2"
+    problems = problems_of(parts)
+    assert any("secret_key" in problem for problem in problems)
+    assert "hunter2" not in "\n".join(problems)
+
+
+def test_guardrail_without_enforcer_rejected(parts):
+    del parts["outputs"]["enforced_by"]["public_ip"]
+    parts["outputs"]["enforced_by"]["public_ips"] = "cloud"
+    assert [problem.split(":")[0] for problem in problems_of(parts)] == [
+        "outputs.enforced_by.public_ip", "outputs.enforced_by.public_ips"]
+
+
+@pytest.mark.parametrize("path", [
+    ("account", "cloud_id"), ("outputs", "state"), ("outputs", "deploy_identity"),
+    ("outputs", "enforced_by")])
+def test_missing_result_rejected(parts, path):
+    del parts[path[0]][path[1]]
+    assert f"{'.'.join(path)}: is required but missing" in problems_of(parts)
+
+
+def test_result_that_is_not_a_map_rejected(parts):
+    parts["outputs"]["enforced_by"] = None
+    assert problems_of(parts) == ["outputs.enforced_by: must be a set of named settings"]
+
+
+def test_result_breaking_the_schema_rejected(parts):
+    del parts["outputs"]["state"]["bucket"]
+    assert "state.bucket: is required but missing" in problems_of(parts)
+
+
+def mutable_ids(node):
+    if isinstance(node, dict):
+        return {id(node)}.union(*map(mutable_ids, node.values()))
+    if isinstance(node, list):
+        return {id(node)}.union(*map(mutable_ids, node))
+    return set()
+
+
+def test_shares_nothing_with_its_inputs(parts):
+    parts["company"]["networks"] = []
+    before = copy.deepcopy(parts)
+    handoff = build_handoff(**parts)
+    inputs = [parts["company"], parts["account"], parts["outputs"],
+              *(vars(item) for item in parts["approved"].values())]
+    assert not mutable_ids(handoff) & set().union(*map(mutable_ids, inputs))
+    assert parts == before
+
+
+def test_same_inputs_same_bytes(build):
+    assert dump_yaml(build()) == dump_yaml(build())
