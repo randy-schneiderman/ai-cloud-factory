@@ -1,0 +1,9 @@
+[
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "displayName": "system-gsuite",
+    "lifecycleState": "ACTIVE",
+    "name": "folders/900000000000",
+    "parent": "organizations/123456789012"
+  }
+]

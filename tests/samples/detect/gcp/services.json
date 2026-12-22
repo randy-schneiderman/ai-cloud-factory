@@ -1,0 +1,92 @@
+[
+  {
+    "config": {
+      "name": "orgpolicy.googleapis.com",
+      "title": "orgpolicy.googleapis.com"
+    },
+    "name": "projects/111111111111/services/orgpolicy.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "cloudbilling.googleapis.com",
+      "title": "cloudbilling.googleapis.com"
+    },
+    "name": "projects/111111111111/services/cloudbilling.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "cloudresourcemanager.googleapis.com",
+      "title": "cloudresourcemanager.googleapis.com"
+    },
+    "name": "projects/111111111111/services/cloudresourcemanager.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "serviceusage.googleapis.com",
+      "title": "serviceusage.googleapis.com"
+    },
+    "name": "projects/111111111111/services/serviceusage.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "iam.googleapis.com",
+      "title": "iam.googleapis.com"
+    },
+    "name": "projects/111111111111/services/iam.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "logging.googleapis.com",
+      "title": "logging.googleapis.com"
+    },
+    "name": "projects/111111111111/services/logging.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "sts.googleapis.com",
+      "title": "sts.googleapis.com"
+    },
+    "name": "projects/111111111111/services/sts.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "iamcredentials.googleapis.com",
+      "title": "iamcredentials.googleapis.com"
+    },
+    "name": "projects/111111111111/services/iamcredentials.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "compute.googleapis.com",
+      "title": "compute.googleapis.com"
+    },
+    "name": "projects/111111111111/services/compute.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
+      "name": "storage.googleapis.com",
+      "title": "storage.googleapis.com"
+    },
+    "name": "projects/111111111111/services/storage.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  }
+]

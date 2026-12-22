@@ -1,0 +1,15 @@
+[
+  {
+    "displayName": "Example billing",
+    "masterBillingAccount": "",
+    "name": "billingAccounts/000000-000000-000000",
+    "parent": "organizations/123456789012",
+    "open": true
+  },
+  {
+    "displayName": "Old billing",
+    "masterBillingAccount": "",
+    "name": "billingAccounts/111111-111111-111111",
+    "parent": "organizations/123456789012"
+  }
+]

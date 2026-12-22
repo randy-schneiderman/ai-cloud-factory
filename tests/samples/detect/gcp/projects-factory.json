@@ -1,0 +1,31 @@
+[
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "lifecycleState": "ACTIVE",
+    "name": "acme-factory",
+    "projectId": "acme-factory",
+    "projectNumber": "111111111111",
+    "parent": {
+      "type": "organization",
+      "id": "123456789012"
+    }
+  },
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "lifecycleState": "ACTIVE",
+    "name": "sys-00000000000000000000000001",
+    "projectId": "sys-00000000000000000000000001",
+    "projectNumber": "222222222222",
+    "parent": {
+      "type": "folder",
+      "id": "900000000001"
+    }
+  },
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "lifecycleState": "ACTIVE",
+    "name": "example-personal",
+    "projectId": "example-personal",
+    "projectNumber": "333333333333"
+  }
+]

@@ -1,0 +1,23 @@
+[
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "displayName": "legacy",
+    "lifecycleState": "ACTIVE",
+    "name": "folders/345678901234",
+    "parent": "organizations/123456789012"
+  },
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "displayName": "shared",
+    "lifecycleState": "ACTIVE",
+    "name": "folders/456789012345",
+    "parent": "organizations/123456789012"
+  },
+  {
+    "createTime": "2025-02-01T09:00:00.000Z",
+    "displayName": "system-gsuite",
+    "lifecycleState": "ACTIVE",
+    "name": "folders/900000000000",
+    "parent": "organizations/123456789012"
+  }
+]
