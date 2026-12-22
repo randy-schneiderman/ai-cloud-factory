@@ -202,3 +202,27 @@ def test_illegal_exception_values(company_doc, guardrail, value):
     company_doc["exceptions"] = [{**public_ip_exception(), "guardrail": guardrail, "value": value}]
     found = problems(company_doc)
     assert len(found) == 1 and found[0].startswith("exceptions[0].value: ")
+
+
+def test_repeated_source_names_rejected(company_doc):
+    company_doc["catalog"]["sources"].append({"name": "public", "url": "https://example.com/c.git"})
+    assert problems(company_doc) == ["catalog.sources[1].name: public appears twice"]
+
+
+def test_repeated_network_names_rejected(company_doc):
+    network = {"name": "shared", "env": "dev", "region": "us-east-1", "id": "vpc-1",
+               "subnets": ["subnet-1"]}
+    company_doc["networks"] = [network, {**network, "env": "prod", "id": "vpc-2"}]
+    assert problems(company_doc) == ["networks[1].name: shared appears twice"]
+
+
+def test_repeated_policy_names_rejected(company_doc):
+    company_doc["policies"] = [{"name": "p", "place": "workloads/prod", "file": "a.json"},
+                               {"name": "p", "place": "workloads/nonprod", "file": "b.json"}]
+    assert problems(company_doc) == ["policies[1].name: p appears twice"]
+
+
+def test_item_of_another_cloud_cannot_be_approved(company_doc):
+    company_doc["catalog"]["approved"] = {"gcp/x": {"source": "public", "version": "1.0.0"}}
+    assert problems(company_doc) == [
+        "catalog.approved.gcp/x: is a gcp item, but the company's cloud is aws"]

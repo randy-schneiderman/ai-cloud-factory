@@ -93,6 +93,16 @@ def _exception_problems(exceptions):
     return problems
 
 
+def _repeated_name_problems(path, entries):
+    """Names are how other settings point at an entry, so each may be used once."""
+    seen, problems = set(), []
+    for index, entry in enumerate(entries):
+        if entry["name"] in seen:
+            problems.append(f"{path}[{index}].name: {entry['name']} appears twice")
+        seen.add(entry["name"])
+    return problems
+
+
 def _reference_problems(company):
     """Problems with names that point at something else in the settings."""
     problems = []
@@ -101,8 +111,16 @@ def _reference_problems(company):
         for index, entry in enumerate(entries):
             if entry["place"] not in company["hierarchy"]:
                 problems.append(f"{path}[{index}].place: {entry['place']} is not in hierarchy")
+    for path, entries in (("catalog.sources", company["catalog"]["sources"]),
+                          ("networks", company.get("networks", [])),
+                          ("policies", company.get("policies", []))):
+        problems += _repeated_name_problems(path, entries)
     sources = {source["name"] for source in company["catalog"]["sources"]}
     for item, approval in company["catalog"]["approved"].items():
+        cloud = item.split("/")[0]
+        if cloud != company["cloud"]:
+            problems.append(f"catalog.approved.{item}: is a {cloud} item, "
+                            f"but the company's cloud is {company['cloud']}")
         if approval["source"] not in sources:
             problems.append(f"catalog.approved.{item}.source: {approval['source']} "
                             "is not in catalog.sources")
