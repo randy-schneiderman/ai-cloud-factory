@@ -1,0 +1,28 @@
+[
+  {
+    "agreementType": "MicrosoftCustomerAgreement",
+    "displayName": "Example billing aaaaaaaa-0000-0000-0000-000000000000:bbbbbbbb-0000-0000-0000-000000000000_2019-05-31",
+    "id": "/providers/Microsoft.Billing/billingAccounts/aaaaaaaa-0000-0000-0000-000000000000:bbbbbbbb-0000-0000-0000-000000000000_2019-05-31",
+    "name": "aaaaaaaa-0000-0000-0000-000000000000:bbbbbbbb-0000-0000-0000-000000000000_2019-05-31",
+    "type": "Microsoft.Billing/billingAccounts",
+    "billingProfiles": {
+      "hasMoreResults": false,
+      "value": [
+        {
+          "id": "/providers/Microsoft.Billing/billingAccounts/aaaaaaaa-0000-0000-0000-000000000000:bbbbbbbb-0000-0000-0000-000000000000_2019-05-31/billingProfiles/AAAA-BBBB-CCC-DDD",
+          "name": "AAAA-BBBB-CCC-DDD",
+          "invoiceSections": {
+            "hasMoreResults": false,
+            "value": [
+              {
+                "id": "/providers/Microsoft.Billing/billingAccounts/aaaaaaaa-0000-0000-0000-000000000000:bbbbbbbb-0000-0000-0000-000000000000_2019-05-31/billingProfiles/AAAA-BBBB-CCC-DDD/invoiceSections/EEEE-FFFF-GGG-HHH",
+                "name": "EEEE-FFFF-GGG-HHH",
+                "displayName": "Example section EEEE-FFFF-GGG-HHH"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]
