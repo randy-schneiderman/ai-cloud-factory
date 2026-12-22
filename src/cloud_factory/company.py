@@ -74,57 +74,110 @@ def _remove_unapproved(approved, overrides, default_items):
     return problems
 
 
+# What is wrong with a list, by the schema rule it breaks.
+_LIST_FAULTS = {
+    "type": "must be a list",
+    "minItems": "must list at least one entry",
+    "minLength": "must not contain an empty entry",
+    "uniqueItems": "lists the same entry twice",
+}
+
+
+# The reference checks also run on settings the schema rejected, so each one looks only at
+# parts that have the expected shape and leaves the rest to the schema's own message.
+
+def _map(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _entries(value):
+    """The maps in a list, each with its position."""
+    if not isinstance(value, list):
+        return []
+    return [(index, entry) for index, entry in enumerate(value) if isinstance(entry, dict)]
+
+
+def _is_value(value):
+    """Whether an exception's value is text or a list of text."""
+    if isinstance(value, list):
+        return all(isinstance(entry, str) for entry in value)
+    return isinstance(value, str)
+
+
 def _exception_problems(exceptions):
     """Each exception's value must be one its guardrail could be set to."""
     schema = json.loads(_data_text("schemas/company.v1.json"))
     guardrails = schema["properties"]["guardrails"]["properties"]
     problems = []
-    for index, exception in enumerate(exceptions):
-        allowed = guardrails[exception["guardrail"]]
-        if Draft202012Validator(allowed).is_valid(exception["value"]):
+    for index, exception in _entries(exceptions):
+        name, value = exception.get("guardrail"), exception.get("value")
+        if not (isinstance(name, str) and name in guardrails and _is_value(value)):
+            continue
+        allowed = guardrails[name]
+        faults = [error.validator for error in Draft202012Validator(allowed).iter_errors(value)]
+        if not faults:
             continue
         if "enum" in allowed:
-            wanted = "one of: " + ", ".join(allowed["enum"])
-        elif "minItems" in allowed:
-            wanted = "a list of at least one entry, without repeats"
+            message = "must be one of: " + ", ".join(allowed["enum"])
         else:
-            wanted = "a list without repeats"
-        problems.append(f"exceptions[{index}].value: must be {wanted}")
+            message = "; ".join(dict.fromkeys(_LIST_FAULTS[fault] for fault in faults))
+        problems.append(f"exceptions[{index}].value: {message}")
     return problems
+
+
+def _place_problems(path, entries, hierarchy):
+    if not isinstance(hierarchy, list):
+        return []
+    return [f"{path}[{index}].place: {entry['place']} is not in hierarchy"
+            for index, entry in _entries(entries)
+            if isinstance(entry.get("place"), str) and entry["place"] not in hierarchy]
 
 
 def _repeated_name_problems(path, entries):
     """Names are how other settings point at an entry, so each may be used once."""
     seen, problems = set(), []
-    for index, entry in enumerate(entries):
-        if entry["name"] in seen:
-            problems.append(f"{path}[{index}].name: {entry['name']} appears twice")
-        seen.add(entry["name"])
+    for index, entry in _entries(entries):
+        name = entry.get("name")
+        if not isinstance(name, str):
+            continue
+        if name in seen:
+            problems.append(f"{path}[{index}].name: {name} appears twice")
+        seen.add(name)
+    return problems
+
+
+def _approval_problems(catalog, company_cloud):
+    """Each approved item must be for the company's cloud and come from a listed source."""
+    sources = catalog.get("sources")
+    names = None  # unknown: do not report every item because the list itself is broken
+    if isinstance(sources, list):
+        found = [source.get("name") for _, source in _entries(sources)]
+        if len(found) == len(sources) and all(isinstance(name, str) for name in found):
+            names = set(found)
+    problems = []
+    for item, approval in _map(catalog.get("approved")).items():
+        cloud = item.split("/")[0]
+        if company_cloud in _CLOUDS and cloud in _CLOUDS and cloud != company_cloud:
+            problems.append(f"catalog.approved.{item}: is a {cloud} item, "
+                            f"but the company's cloud is {company_cloud}")
+        source = _map(approval).get("source")
+        if names is not None and isinstance(source, str) and source not in names:
+            problems.append(f"catalog.approved.{item}.source: {source} is not in catalog.sources")
     return problems
 
 
 def _reference_problems(company):
     """Problems with names that point at something else in the settings."""
-    problems = []
-    for path, entries in (("iam.extra_access", company["iam"].get("extra_access", [])),
-                          ("policies", company.get("policies", []))):
-        for index, entry in enumerate(entries):
-            if entry["place"] not in company["hierarchy"]:
-                problems.append(f"{path}[{index}].place: {entry['place']} is not in hierarchy")
-    for path, entries in (("catalog.sources", company["catalog"]["sources"]),
-                          ("networks", company.get("networks", [])),
-                          ("policies", company.get("policies", []))):
-        problems += _repeated_name_problems(path, entries)
-    sources = {source["name"] for source in company["catalog"]["sources"]}
-    for item, approval in company["catalog"]["approved"].items():
-        cloud = item.split("/")[0]
-        if cloud != company["cloud"]:
-            problems.append(f"catalog.approved.{item}: is a {cloud} item, "
-                            f"but the company's cloud is {company['cloud']}")
-        if approval["source"] not in sources:
-            problems.append(f"catalog.approved.{item}.source: {approval['source']} "
-                            "is not in catalog.sources")
-    return problems + _exception_problems(company.get("exceptions", []))
+    hierarchy = company.get("hierarchy")
+    catalog = _map(company.get("catalog"))
+    extra_access = _map(company.get("iam")).get("extra_access")
+    return (_place_problems("iam.extra_access", extra_access, hierarchy)
+            + _place_problems("policies", company.get("policies"), hierarchy)
+            + _repeated_name_problems("catalog.sources", catalog.get("sources"))
+            + _repeated_name_problems("networks", company.get("networks"))
+            + _repeated_name_problems("policies", company.get("policies"))
+            + _approval_problems(catalog, company.get("cloud"))
+            + _exception_problems(company.get("exceptions")))
 
 
 def effective_company(overrides: dict) -> dict:
@@ -144,7 +197,7 @@ def effective_company(overrides: dict) -> dict:
     try:
         validate(company, "effective")
     except SpecError as error:
-        raise SpecError(problems + error.problems) from error
+        raise SpecError(problems + error.problems + _reference_problems(company)) from error
     problems += _reference_problems(company)
     if problems:
         raise SpecError(problems)

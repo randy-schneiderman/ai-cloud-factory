@@ -3,7 +3,8 @@ from datetime import date
 
 import pytest
 
-from cloud_factory.company import effective_company, guardrails_for, load_defaults
+from cloud_factory.company import (_reference_problems, effective_company, guardrails_for,
+                                   load_defaults)
 from cloud_factory.errors import SpecError
 from cloud_factory.schemas import validate
 
@@ -226,3 +227,62 @@ def test_item_of_another_cloud_cannot_be_approved(company_doc):
     company_doc["catalog"]["approved"] = {"gcp/x": {"source": "public", "version": "1.0.0"}}
     assert problems(company_doc) == [
         "catalog.approved.gcp/x: is a gcp item, but the company's cloud is aws"]
+
+
+def test_schema_and_reference_problems_are_reported_together(company_doc):
+    del company_doc["guardrails"]
+    del company_doc["iam"]["platform_group"]
+    company_doc["policies"] = [{"name": "p", "place": "nowhere", "file": "a.json"},
+                               {"name": "p", "place": "workloads/prod", "file": "b.json"}]
+    company_doc["exceptions"] = [{**public_ip_exception(), "value": "maybe"}]
+    company_doc["catalog"]["approved"] = {"gcp/x": {"source": "private", "version": "1.0.0"}}
+    assert sorted(problems(company_doc)) == [
+        "catalog.approved.gcp/x.source: private is not in catalog.sources",
+        "catalog.approved.gcp/x: is a gcp item, but the company's cloud is aws",
+        "exceptions[0].value: must be one of: denied, allowed",
+        "guardrails.allowed_regions: is required but missing",
+        "iam.platform_group: is required but missing",
+        "policies[0].place: nowhere is not in hierarchy",
+        "policies[1].name: p appears twice",
+    ]
+
+
+def test_missing_sources_are_reported_once(company_doc):
+    del company_doc["catalog"]
+    assert problems(company_doc) == ["catalog.sources: is required but missing"]
+
+
+def test_missing_source_of_an_item_is_reported_once(company_doc):
+    company_doc["catalog"]["approved"] = {"aws/mine": {"version": "1.0.0"}}
+    assert problems(company_doc) == ["catalog.approved.aws/mine.source: is required but missing"]
+
+
+@pytest.mark.parametrize("path,junk", [
+    (("cloud",), None), (("hierarchy",), None), (("hierarchy",), "platform"),
+    (("iam",), None), (("iam",), []), (("iam", "extra_access"), "x"),
+    (("iam", "extra_access"), ["x", {}, {"place": ["a"]}]),
+    (("policies",), {}), (("policies",), [None, {}, {"name": ["a"], "place": 1}]),
+    (("networks",), 1), (("networks",), [1, {}, {"name": {}}]),
+    (("catalog",), None), (("catalog", "sources"), None), (("catalog", "sources"), "public"),
+    (("catalog", "sources"), [{}]), (("catalog", "approved"), []),
+    (("catalog", "approved"), {"aws/a": None, "bad name": {}, "aws/b": {"source": []}}),
+    (("exceptions",), "x"),
+    (("exceptions",), [1, {}, {"guardrail": "nope", "value": "x"}, {"guardrail": []},
+                       {"guardrail": "public_ip"}, {"guardrail": "public_ip", "value": 5},
+                       {"guardrail": "required_tags", "value": [1]}])])
+def test_reference_checks_leave_malformed_parts_to_the_schema(company, path, junk):
+    target = company
+    for step in path[:-1]:
+        target = target[step]
+    target[path[-1]] = junk
+    assert _reference_problems(company) == []
+
+
+@pytest.mark.parametrize("guardrail,value,message", [
+    ("required_tags", [""], "must not contain an empty entry"),
+    ("required_tags", ["app", "app"], "lists the same entry twice"),
+    ("allowed_regions", [], "must list at least one entry"),
+    ("required_tags", "app", "must be a list")])
+def test_exception_list_message_names_the_actual_fault(company_doc, guardrail, value, message):
+    company_doc["exceptions"] = [{**public_ip_exception(), "guardrail": guardrail, "value": value}]
+    assert problems(company_doc) == [f"exceptions[0].value: {message}"]
