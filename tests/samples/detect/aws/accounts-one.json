@@ -1,0 +1,13 @@
+{
+  "Accounts": [
+    {
+      "Id": "111122223333",
+      "Arn": "arn:aws:organizations::111122223333:account/o-exampleorg1/111122223333",
+      "Email": "management@example.com",
+      "Name": "management",
+      "Status": "ACTIVE",
+      "JoinedMethod": "CREATED",
+      "JoinedTimestamp": "2026-01-05T10:00:00+00:00"
+    }
+  ]
+}

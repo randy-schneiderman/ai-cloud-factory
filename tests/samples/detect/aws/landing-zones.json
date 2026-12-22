@@ -1,0 +1,5 @@
+{
+  "landingZones": [
+    {"arn": "arn:aws:controltower:eu-west-1:111122223333:landingzone/EXAMPLE1ABCDEFGH"}
+  ]
+}
