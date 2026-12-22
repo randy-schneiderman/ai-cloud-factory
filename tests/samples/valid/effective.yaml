@@ -4,12 +4,13 @@ factory_version: 0.1.0
 company: acme
 cloud: aws
 starting_point: new
-org: { root_id: r-ab12, billing_id: "111122223333" }
+org: { root_id: r-ab12, billing_id: "111122223333", audit_log_destination: "arn:aws:s3:::acme-audit-logs" }
 mirror: { factory_repo: acme/cloud-factory }
 factory_state: { bucket: acme-factory-tfstate, prefix: factory/, region: us-east-1 }
 hierarchy: [platform, workloads/prod, workloads/nonprod]
 iam:
   platform_group: platform-team
+  groups: { platform-team: id-platform, team-orders: id-orders, finance: id-finance }
   trusted: [{ group: team-orders, boundaries: ["acme-orders-*"] }]
   extra_access: [{ group: finance, role: billing_reader, place: platform }]
 guardrails:

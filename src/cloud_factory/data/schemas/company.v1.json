@@ -67,6 +67,10 @@
         "parent_id": {
           "type": "string",
           "minLength": 1
+        },
+        "audit_log_destination": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -103,12 +107,26 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "platform_group"
+        "platform_group",
+        "groups"
       ],
       "properties": {
         "platform_group": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "x-message": "must be a group name: lower-case letters, digits and hyphens, starting with a letter"
+        },
+        "groups": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "x-message": "must be a group name: lower-case letters, digits and hyphens, starting with a letter"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "trusted": {
           "type": "array",
@@ -122,7 +140,9 @@
             "properties": {
               "group": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9-]*$",
+                "x-message": "must be a group name: lower-case letters, digits and hyphens, starting with a letter"
               },
               "boundaries": {
                 "type": "array",
@@ -148,7 +168,9 @@
             "properties": {
               "group": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9-]*$",
+                "x-message": "must be a group name: lower-case letters, digits and hyphens, starting with a letter"
               },
               "role": {
                 "enum": [

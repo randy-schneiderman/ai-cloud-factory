@@ -27,6 +27,7 @@ class Boundary:
     cost_center: str
     owner_group: str
     team_repo: str
+    team_repo_ids: dict  # the numeric IDs of the repository and its owner
     network: dict | None
     existing_id: str | None = None  # azure: a subscription someone made, used instead of a new one
 
@@ -102,6 +103,9 @@ def _expand(company, request, check_ids, today):
     """
     networks = {network["name"]: network for network in company["networks"]}
     boundaries, problems = [], []
+    if request["owner_group"] not in company["iam"]["groups"]:
+        problems.append(f"owner_group: {request['owner_group']} is not in iam.groups of the "
+                        "company spec; add it there or name a listed group")
     for env, settings in request["environments"].items():
         path = f"environments.{env}"
         boundary_id = _boundary_id(company, request["app"], env)
@@ -133,6 +137,7 @@ def _expand(company, request, check_ids, today):
             id=boundary_id, cloud=company["cloud"], app=request["app"], env=env,
             region=region, place=settings["place"], cost_center=request["cost_center"],
             owner_group=request["owner_group"], team_repo=request["team_repo"],
+            team_repo_ids=dict(request["team_repo_ids"]),
             network=copy.deepcopy(network), existing_id=existing_id))
     # A top-level region is shared, so say what is wrong with it only once.
     return boundaries, list(dict.fromkeys(problems))

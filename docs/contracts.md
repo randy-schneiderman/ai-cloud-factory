@@ -7,10 +7,16 @@ they must return. It applies to `azure`, `aws` and `gcp` alike.
 
 | Item | Inputs | Outputs |
 |---|---|---|
-| `<cloud>/foundation` | `company, starting_point, org, hierarchy, iam, guardrails, exceptions, policies, networks, mirror, tags` | `place_ids` |
-| `<cloud>/account` | `boundary` (`id, app, env, region, place, place_id, existing_id`), `owner_group, org, guardrails, tags, network` | `cloud_id, admin_role` |
-| `<cloud>/boundary` | `boundary` (`id, app, env, region, place, cloud_id`), `team_repo, deploy_workflow, guardrails, tags, network, state_bucket` | `state, deploy_identity, enforced_by` |
+| `<cloud>/foundation` | `company, starting_point, org, hierarchy, policies, tags` | `place_ids` |
+| `<cloud>/account` | `boundary` (`id, app, env, region, place, place_id, existing_id`), `access, org, guardrails, log_destination, tags, network` | `cloud_id, admin_role, enforced_by` |
+| `<cloud>/boundary` | `boundary` (`id, app, env, region, place, cloud_id`), `deploy_subject, guardrails, tags, network, state_bucket` | `state, deploy_identity` |
 | Any solution or blueprint | `context` (`boundary, naming, tags, network, guardrails`), plus its own settings | what its `item.yaml` lists in `outputs` |
+
+| Item | Its job |
+|---|---|
+| `foundation` | the hierarchy and the company's own `policies`. It applies no guardrails and grants no access |
+| `account` | an empty subscription, account or project: placed, readable by `access`, with all seven guardrails |
+| `boundary` | what goes inside: state storage, deploy identity |
 
 - Declare a variable for every input listed. All of them are passed every time.
 - Declare every output listed. The factory's root reads each one, even when its value is `null`.
@@ -29,10 +35,12 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 | app | the boundary's region, ID and tags | the team's bucket |
 
 - One provider is configured: `azurerm`, `aws` or `google`.
+- A module may use that provider, `random` and `time`. Nothing else.
 - A module declares `required_providers` with its version limits. The root sets none.
 - A module has no `provider` or `backend` block.
 - aws and gcp apply the tags through `default_tags` and `default_labels`. azurerm has no such
-  setting, so azure modules set `tags` on each resource.
+  setting: azure modules set `tags` on each resource explicitly, and `location` from the
+  boundary's `region`.
 - On gcp every tag is already a valid label: the factory rejects one that is not.
 - The azure and gcp foundation and account roots name no subscription or project. The pipeline's
   environment does.
@@ -52,22 +60,27 @@ may be used once. `account` gets it as `boundary.existing_id`. When it is not `n
 
 - creates no subscription
 - places that one under `place_id`
-- grants the read access
-- protects it
+- grants the read access and applies the guardrails
+- protects it: destroying the module's resources must not destroy or cancel the subscription
 - returns the same ID as `cloud_id`. Any other is rejected
+
+Do not manage a supplied subscription with `azurerm_subscription`: destroying that resource
+cancels the subscription, and only the root's provider block could stop it. Place it with
+`azurerm_management_group_subscription_association`, whose destruction only moves it. Put no
+delete lock on the subscription.
 
 ## Rules
 
-- **People get read-only access.** `account` grants it to `owner_group`. No person gets write
-  access.
+- **People get read-only access.** `account` grants it, to the groups in `access`. No person gets
+  write access.
 - **An account is protected from being destroyed.** `account` sets this on the subscription,
-  account or project.
+  account or project it creates.
 - **With `starting_point: existing`, `foundation` creates only below `org.parent_id`.** It reads
   the rest of the organization and changes nothing there.
 - **Nothing creates a network.** The company owns it. Modules only use it.
 - **Never return a secret**, and nothing beyond the outputs and fields listed here.
 
-## Inputs
+## Inputs and outputs
 
 ### `foundation`
 
@@ -77,17 +90,10 @@ may be used once. `account` gets it as `boundary.existing_id`. When it is not `n
 | `starting_point` | string | `new` or `existing` | no | `"new"` |
 | `org` | object `{root_id, billing_id, parent_id}` | where to build. `parent_id` is left out unless set, and is always set for `existing` | no | `{root_id = "r-ab12", billing_id = "111122223333"}` |
 | `hierarchy` | list(string) | every place to create, as paths. `a/b` sits under `a`, listed or not | no | `["platform", "workloads/prod"]` |
-| `iam` | object `{platform_group, trusted, extra_access}` | the platform team's group; `trusted`: list of `{group, boundaries}` (name patterns); `extra_access`: list of `{group, role, place}`, `role` being `reader`, `auditor` or `billing_reader` | no | `{platform_group = "platform-team", trusted = [], extra_access = []}` |
-| `guardrails` | object | company-wide values, without exceptions. See [Guardrails](#guardrails) | no | `{public_ip = "denied", ...}` |
-| `exceptions` | list of `{guardrail, value, boundaries, reason, expires}` | the unexpired ones. `value` is a string or a list, so declare `type = any` | no, may be `[]` | `[{guardrail = "public_ip", value = "allowed", boundaries = ["acme-orders-dev"], reason = "test", expires = "2027-01-31"}]` |
 | `policies` | list of `{name, place, document}` | the company's own policies. `document` is the text of the policy's file, not parsed | no, may be `[]` | `[{name = "deny-root", place = "workloads/prod", document = "{\"Version\": \"2012-10-17\"}"}]` |
-| `networks` | list of `{name, env, region, id, subnets}` | the company's existing networks | no, may be `[]` | `[{name = "shared-dev", env = "dev", region = "us-east-1", id = "vpc-0abc", subnets = ["subnet-0abc"]}]` |
-| `mirror` | object `{factory_repo}` | the company's copy of the factory | no | `{factory_repo = "acme/cloud-factory"}` |
 | `tags` | map(string) | company tags | no, may be `{}` | `{managed_by = "cloud-factory"}` |
 
-`foundation` gets the exceptions as a list because a rule it sets above a boundary could
-otherwise block what an exception allows. Exempt the boundaries named, by ID. They may not exist
-yet.
+#### `foundation` outputs
 
 | Output | Type | Meaning | Example |
 |---|---|---|---|
@@ -98,24 +104,29 @@ yet.
 | Input | Type | Meaning | Null | Example |
 |---|---|---|---|---|
 | `boundary` | object of strings | `id`, `app`, `env`, `region`, `place` (path in `hierarchy`), `place_id` (its ID from `place_ids`), `existing_id` ([supplied subscription](#a-supplied-subscription), else `null`) | only `existing_id` | `{id = "acme-orders-dev", app = "orders", env = "dev", region = "us-east-1", place = "workloads/nonprod", place_id = "ou-ab12-22222222", existing_id = null}` |
-| `owner_group` | string | the team's group | no | `"team-orders"` |
-| `org` | object | as in `foundation` | no | `{root_id = "r-ab12", billing_id = "111122223333"}` |
-| `guardrails` | object | plain values, this boundary's exceptions already applied | no | `{public_ip = "denied", ...}` |
+| `access` | list of `{group_id, role}` | who may read the boundary. See [Access](#access) | no | `[{group_id = "906790d2-0000-0000-0000-000000000002", role = "reader"}]` |
+| `org` | object `{root_id, billing_id, parent_id}` | as in `foundation` | no | `{root_id = "r-ab12", billing_id = "111122223333"}` |
+| `guardrails` | object | plain values, this boundary's exceptions already applied. See [Guardrails](#guardrails) | no | `{public_ip = "denied", ...}` |
+| `log_destination` | string | where the boundary's audit logs go: `org.audit_log_destination` | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
 | `tags` | map(string) | company tags plus `app`, `owner`, `environment`, `cost_center` | no | `{app = "orders", owner = "team-orders", ...}` |
-| `network` | object `{id, subnets}` | the network the request named. Do here what must be done from outside the boundary, such as sharing it | yes | `{id = "vpc-0abc", subnets = ["subnet-0abc"]}` |
+| `network` | object `{id, subnets}` | the network the request named. See [Network](#network) | yes | `{id = "vpc-0abc", subnets = ["subnet-0abc"]}` |
+
+#### `account` outputs
 
 | Output | Type | Meaning | Example |
 |---|---|---|---|
 | `cloud_id` | string, not empty | subscription ID, account ID or project ID | `"111122223333"` |
 | `admin_role` | string or `null` | aws: full ARN of the role the factory assumes to fill the account. azure and gcp: `null` | `"arn:aws:iam::111122223333:role/FactoryAdmin"` |
+| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only the pipeline's check does). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline` | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
+
+**Open on aws:** creating an account needs a unique email address, and no input provides one.
 
 ### `boundary`
 
 | Input | Type | Meaning | Null | Example |
 |---|---|---|---|---|
 | `boundary` | object of strings | `id`, `app`, `env`, `region`, `place`, `cloud_id` (from `account`) | no | `{id = "acme-orders-dev", ..., cloud_id = "111122223333"}` |
-| `team_repo` | string | the team's repository | no | `"acme/orders"` |
-| `deploy_workflow` | string | the only workflow the deploy identity trusts | no | `"acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"` |
+| `deploy_subject` | string | the one token subject the deploy identity trusts. See [Deploy identity](#deploy-identity) | no | `"repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"` |
 | `guardrails` | object | as in `account` | no | `{public_ip = "denied", ...}` |
 | `tags` | map(string) | as in `account` | no | `{app = "orders", ...}` |
 | `network` | object `{id, subnets}` | the boundary's network. `subnets` may be empty | yes | `{id = "vpc-0abc", subnets = ["subnet-0abc"]}` |
@@ -126,35 +137,28 @@ The boundary gets:
 - a bucket or storage account named exactly `state_bucket`: versioned, encrypted, private
 - a deploy identity that works only in this boundary and can read, write and lock that state
 - use of `network`, when it is not `null`
-- the guardrails that apply inside it
+- where useful, settings inside the account that match the guardrails. Never weaker ones
 
-#### Deploy identity
+#### `boundary` outputs
 
-It trusts GitHub's OIDC tokens only when all three hold. No stored keys.
-
-| Token claim | Must equal |
+| Output | Meaning |
 |---|---|
-| `job_workflow_ref` | the input `deploy_workflow` |
-| `repository` | the input `team_repo` |
-| `environment` | the boundary's `env` |
+| `state` | where the team's apps keep their state |
+| `deploy_identity` | how the pipeline signs in. The handoff shows it as `identity` |
 
-#### Where apps keep their state
+##### `state`
 
-| Cloud | Object in the team's storage | Lock |
-|---|---|---|
-| aws | `<prefix>terraform.tfstate` | a `.tflock` object beside it, so the identity must be able to delete |
-| azure | blob `<prefix>terraform.tfstate` in container `bucket` of `storage_account` | blob lease. Signs in with Entra ID, not account keys |
-| gcp | `<prefix without the last slash>/default.tfstate` (`default.tfstate` if `prefix` is empty) | a lock object beside it |
-
-#### `state`
+Each cell starts with `required`, `optional` or `leave out`.
 
 | Field | aws | azure | gcp |
 |---|---|---|---|
-| `bucket` | `state_bucket` | name of the container | `state_bucket` |
+| `bucket` | required: `state_bucket` | required: name of the container | required: `state_bucket` |
 | `prefix` | required | required | required |
-| `region` | required: the bucket's region. The handoff is refused without it | leave out | leave out |
+| `region` | required: the bucket's region | leave out | leave out |
 | `storage_account` | leave out | required: `state_bucket` | leave out |
 | `resource_group` | leave out | optional: the storage account's group | leave out |
+
+##### Formats of `state`
 
 | Field | Format | Example |
 |---|---|---|
@@ -165,31 +169,100 @@ It trusts GitHub's OIDC tokens only when all three hold. No stored keys.
 | `resource_group` | letters, digits, `.`, `_`, `-`, `(`, `)` | `"acme-state"` |
 
 No field may be `null`. Leave it out instead. A `state` that points at any other storage is
-rejected.
+refused.
 
-#### `deploy_identity`
+##### `deploy_identity`
 
-| Field | aws | azure | gcp | Example |
-|---|---|---|---|---|
-| `deploy_as` | role ARN | client ID of the identity | service account email | `"arn:aws:iam::111122223333:role/deploy"` |
-| `auth` | `oidc` | `oidc` | `oidc` | `"oidc"` |
-| `tenant_id` | leave out | required: the Entra tenant ID | leave out | `"00000000-0000-0000-0000-000000000000"` |
-| `provider` | leave out | leave out | required: full name of the workload identity provider | `"projects/123456789012/locations/global/workloadIdentityPools/github/providers/github"` |
+All values are non-empty strings, never `null`.
 
-`deploy_as` and `auth` are required everywhere. All values are non-empty strings, never `null`. The handoff
-shows this output as `identity`.
+| Field | aws | azure | gcp |
+|---|---|---|---|
+| `deploy_as` | required: role ARN | required: client ID of the identity | required: service account email |
+| `auth` | required: `oidc` | required: `oidc` | required: `oidc` |
+| `tenant_id` | leave out | required: the Entra tenant ID | leave out |
+| `provider` | leave out | leave out | required: full name of the workload identity provider, `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<name>` |
 
-#### `enforced_by`
+##### Where apps keep their state
 
-An object naming **every** guardrail, each `"cloud"` (the provider blocks a violation) or
-`"pipeline"` (only the pipeline's check does). Say `cloud` only where the provider really does.
+| Cloud | Object in the team's storage | Lock |
+|---|---|---|
+| aws | `<prefix>terraform.tfstate` | a `.tflock` object beside it, so the identity must be able to delete it |
+| azure | blob `<prefix>terraform.tfstate` in container `bucket` of `storage_account` | blob lease. Signs in with Entra ID, not account keys |
+| gcp | `<prefix without the last slash>/default.tfstate` (`default.tfstate` if `prefix` is empty) | a lock object beside it |
 
-Example: `{public_ip = "cloud", required_tags = "pipeline", ...}`
+## Deploy identity
+
+### Trust
+
+No stored keys. The identity accepts a GitHub OIDC token only when all of these hold.
+
+| | aws | azure | gcp |
+|---|---|---|---|
+| Issuer | `https://token.actions.githubusercontent.com` | the same | the same |
+| Audience | `sts.amazonaws.com` | `api://AzureADTokenExchange` | the default: the provider's own full name |
+| `sub` | **equals** `deploy_subject` | **equals** `deploy_subject` | **equals** `deploy_subject` |
+
+- No wildcards and no patterns.
+- aws: `StringEquals` on `sub` and `aud` in the role's trust policy.
+- azure: a standard federated identity credential, not the flexible preview.
+- gcp: `google.subject` holds at most 127 bytes and `deploy_subject` is longer. Map
+  `google.subject` to a short claim such as `assertion.repository_id`, and require
+  `assertion.sub == "<deploy_subject>"` in the provider's `attribute_condition`.
+- The numeric IDs in the subject stop someone who re-creates a deleted repository's name from
+  getting its access.
+- GitHub sends this `sub` only if the team repository uses the immutable subject format and a
+  customised subject with `include_claim_keys` of `repo`, `context`, `job_workflow_ref`. The
+  pipeline setup does that. Without it sign-in fails.
+- **This format comes from GitHub's documentation and is not yet proven live.**
+
+### What it may do
+
+It can manage anything inside the boundary, including creating workload identities and granting
+them roles. It cannot change its own trust or rights, `admin_role`, the guardrails, or the state
+storage's settings. It can read and write state objects.
+
+| Cloud | Usual mechanism | Author's choice |
+|---|---|---|
+| aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider and the state bucket's configuration; a permissions boundary that every role it creates must carry. The guardrail SCPs are outside its reach | the exact policies |
+| azure | a custom role or `Contributor` on the subscription, which cannot write role assignments or policy; `Role Based Access Control Administrator` with a condition that bars privileged roles and its own principal; `Storage Blob Data Contributor` on the state container | how to stop `Contributor` changing the identity, its federated credential and the storage account. A read-only lock on their resource group does it, but must be lifted to update them |
+| gcp | named admin roles rather than `roles/owner`; a condition limiting the roles it may grant | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy |
+
+## Network
+
+`network` is the company's own. No module creates one.
+
+| Cloud | Before the request | `account` does | `boundary` does |
+|---|---|---|---|
+| aws | the company shares the subnets with the organization or OU | nothing to share | uses them |
+| gcp | the company has a Shared VPC host project | attaches the project to the host and grants its service agents use of the subnets | grants the deploy identity use of the subnets |
+| azure | the network must be inside the boundary's own subscription: a VM's network interface has to be in the same subscription as its network | nothing | uses it |
+
+On azure, so: request the boundary without a network, let the network team add one to the new
+subscription, record it in the company spec, then name it in the request.
+
+## Access
+
+`access` is sorted and has no repeats. It holds `reader` for the request's `owner_group` and for
+`iam.platform_group`, and each `iam.extra_access` grant whose place is the boundary's place or one
+above it. `group_id` is the cloud's own ID, from `iam.groups`. `iam.trusted` grants no cloud
+access.
+
+Every role is read-only.
+
+| Role | aws | azure | gcp |
+|---|---|---|---|
+| `reader` | permission set with `ReadOnlyAccess` | `Reader` | `roles/viewer` |
+| `auditor` | permission set with `SecurityAudit` | `Security Reader` | `roles/iam.securityReviewer` |
+| `billing_reader` | permission set with `AWSBillingReadOnlyAccess` | `Cost Management Reader` | a custom role with `billing.resourceCosts.get` |
+
+- aws: access is given through IAM Identity Center, which is regional, so `factory_state.region`
+  must be its home region. Permission set names are shared by the whole instance and at most 32
+  characters: derive one per account and role.
 
 ## Guardrails
 
-`account` and `boundary` get plain values. A solution or blueprint gets each as
-`{value, enforced_by}`.
+`account` applies all seven, to its one subscription, account or project. `account` and
+`boundary` get plain values. A solution or blueprint gets each as `{value, enforced_by}`.
 
 | Guardrail | Value | Default |
 |---|---|---|
@@ -201,12 +274,56 @@ Example: `{public_ip = "cloud", required_tags = "pipeline", ...}`
 | `audit_logs` | `central` or `local` | `central` |
 | `required_tags` | list(string), may be empty | `["app", "owner", "environment", "cost_center"]` |
 
+### What each means and how it is usually applied
+
+| Guardrail | Meaning | aws | azure | gcp |
+|---|---|---|---|---|
+| `allowed_regions` | resources only in these regions | SCP on `aws:RequestedRegion`, global services left out | Azure Policy on locations | org policy `gcp.resourceLocations` |
+| `public_ip` | no public addresses | SCP denying public addresses on instances and Elastic IPs | Azure Policy denying public IP addresses | org policies `compute.vmExternalIpAccess`, `sql.restrictPublicIp` |
+| `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy | Azure Policy denying public blob access | org policy `storage.publicAccessPrevention` |
+| `identity_keys` | no long-lived identity keys | SCP denying `iam:CreateUser` and `iam:CreateAccessKey` | Azure Policy denying storage shared key access | org policy `iam.disableServiceAccountKeyCreation` |
+| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes and databases | always on | always on |
+| `audit_logs` | `central`: audit logs go to `log_destination` | **open**, see below | diagnostic setting on the subscription's activity log | project log sink; grant its writer on the destination |
+| `required_tags` | resources carry these tags | tag policy or SCP where supported, else `pipeline` | Azure Policy requiring tags | `pipeline` |
+
+- `account` attaches each control to the one account, subscription or project.
+- A value of `allowed`, `optional` or `local` applies nothing.
+- aws: no SCP may lock out `admin_role`. Exempt it by ARN.
+- The storage behind `audit_log_destination` is made by the company during first-time setup, next
+  to the factory's state bucket.
+- **Open on aws:** `account` runs from the management account and cannot create a CloudTrail trail
+  inside the new account. How `central` is met there is not yet decided.
+
+## Formats per cloud
+
+| Value | aws | azure | gcp |
+|---|---|---|---|
+| `org.root_id` | `r-ab12` | `/providers/Microsoft.Management/managementGroups/<tenant ID>` | `organizations/123456789012` |
+| `org.parent_id` | `ou-ab12-11111111` | `/providers/Microsoft.Management/managementGroups/acme` | `folders/123456789012` |
+| `org.billing_id` | management account ID, `111122223333` | billing scope, see below | billing account ID, `000000-000000-000000` |
+| `org.audit_log_destination` | S3 bucket ARN, `arn:aws:s3:::acme-audit-logs` | storage account resource ID, `/subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Storage/storageAccounts/<name>` | log sink destination, `storage.googleapis.com/acme-audit-logs` |
+| `iam.groups` values | Identity Center group ID, `906790d2-0000-0000-0000-000000000001` | Entra group object ID, a UUID | group email, `orders@acme.example` |
+| `network.id` | `vpc-0abc` | virtual network resource ID, `/subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/virtualNetworks/<name>` | `projects/<host>/global/networks/<name>` |
+| `network.subnets` | `subnet-0abc` | `<network.id>/subnets/<name>` | `projects/<host>/regions/<region>/subnetworks/<name>` |
+| `policies[].document` | service control policy JSON | the `properties` object of a policy definition, as JSON | Organization Policy v2 `Policy` JSON, `name` being `policies/<constraint>`; `foundation` adds the parent |
+
+Azure billing scope (`/providers/Microsoft.Billing/billingAccounts/<id>` followed by):
+
+| Agreement | `org.billing_id` ends in |
+|---|---|
+| Enterprise Agreement | `/enrollmentAccounts/<id>` |
+| Microsoft Customer Agreement | `/billingProfiles/<id>/invoiceSections/<id>` |
+| Microsoft Partner Agreement | `/customers/<id>` |
+| Subscriptions supplied by a person | nothing |
+
 ## Solutions and blueprints
 
-Each gets `context` and its own settings, as variables of the same names. Declare `context` as
-`type = any`, or as an object with these fields.
+Each gets `context` and its own settings, as variables of the same names. Declare the whole
+`context` variable as `type = any`.
 
-| `context` field | Type | Meaning | Null | Example |
+### `context`
+
+| Field | Type | Meaning | Null | Example |
 |---|---|---|---|---|
 | `boundary` | object `{cloud, id, cloud_id, app, env, region}` | where the item runs | no | `{cloud = "aws", id = "acme-orders-dev", cloud_id = "111122223333", app = "orders", env = "dev", region = "us-east-1"}` |
 | `naming` | object `{pattern}` | resource names: replace `{resource}` | no | `{pattern = "acme-orders-dev-{resource}"}` |
@@ -223,6 +340,9 @@ Each gets `context` and its own settings, as variables of the same names. Declar
   known when the spec is checked, so any rule about it must also be a variable `validation` in the
   module. Any setting can be wired unless locked, so give every rule a `validation`.
 - Every name in `outputs` must be an output of the module. Never output a secret.
+- `kubernetes-service` stops at the cloud side: the cluster, the workload identity and its binding
+  to the namespace and service account named by the settings `namespace` and `service_account`.
+  Objects inside the cluster are the app's job.
 
 ## `item.yaml`
 
@@ -266,6 +386,7 @@ All are required. No others are allowed.
   the copy at your own tag, from the company's mirror.
 - The version in `uses` is that copy's version. The catalog check rejects any other, so change it
   when you change the version of an item you use.
+- Changing `uses` changes the item: give it a new version and tag of its own.
 
 ### Setting and output names
 

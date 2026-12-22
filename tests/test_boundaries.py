@@ -33,7 +33,8 @@ def test_boundary_carries_the_request(company, make_request):
     assert b == Boundary(
         id="acme-orders-prod", cloud="aws", app="orders", env="prod", region="us-east-1",
         place="workloads/prod", cost_center="1234", owner_group="team-orders",
-        team_repo="acme/orders", network=NETWORK)
+        team_repo="acme/orders", team_repo_ids={"owner": "1234567", "repository": "7654321"},
+        network=NETWORK)
     with pytest.raises(FrozenInstanceError):
         b.id = "other"
 
@@ -329,3 +330,36 @@ def test_labels_at_the_limit_accepted():
     doc = sample("company")
     doc.update(cloud="gcp", tags={"a" * 63: "1" * 63, "empty_is_fine-1": ""})
     assert effective_company(doc)
+
+
+def test_boundary_carries_the_repository_ids(company, request_doc):
+    assert expand_request(company, request_doc)[0].team_repo_ids == {
+        "owner": "1234567", "repository": "7654321"}
+
+
+@pytest.mark.parametrize("ids,path", [
+    (None, "team_repo_ids"), ({"owner": "1"}, "team_repo_ids.repository"),
+    ({"owner": "1a", "repository": "2"}, "team_repo_ids.owner"),
+    ({"owner": "1", "repository": 2}, "team_repo_ids.repository"),
+    ({"owner": "1", "repository": "2\n"}, "team_repo_ids.repository"),
+    ({"owner": "1", "repository": "2", "x": "3"}, "team_repo_ids.x")])
+def test_repository_ids_are_required_digits(ids, path, company, request_doc):
+    if ids is None:
+        del request_doc["team_repo_ids"]
+    else:
+        request_doc["team_repo_ids"] = ids
+    [problem] = problems(expand_request, company, request_doc)
+    assert problem.startswith(f"{path}: ")
+
+
+def test_owner_group_must_be_a_listed_group(company, request_doc):
+    request_doc["owner_group"] = "team-unknown"
+    assert problems(expand_request, company, request_doc) == [
+        "owner_group: team-unknown is not in iam.groups of the company spec; "
+        "add it there or name a listed group"]
+
+
+def test_owner_group_is_a_friendly_name(company, request_doc):
+    request_doc["owner_group"] = "Team Orders"
+    [problem] = problems(expand_request, company, request_doc)
+    assert problem.startswith("owner_group: must be a group name")

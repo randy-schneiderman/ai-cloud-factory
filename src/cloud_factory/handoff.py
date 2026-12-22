@@ -11,9 +11,9 @@ from .company import _FACTORY_ITEMS, guardrails_for
 from .errors import SpecError
 from .schemas import validate
 
-_ACCOUNT_REQUIRED = ("cloud_id",)
-_ACCOUNT_ALLOWED = ("cloud_id", "admin_role")  # admin_role is for the factory only
-_OUTPUTS = ("state", "deploy_identity", "enforced_by")
+_ACCOUNT_REQUIRED = ("cloud_id", "enforced_by")
+_ACCOUNT_ALLOWED = (*_ACCOUNT_REQUIRED, "admin_role")  # admin_role is for the factory only
+_OUTPUTS = ("state", "deploy_identity")
 # Optional in the handoff schema, but the cloud's pipeline cannot work without it.
 _PIPELINE_NEEDS = {"aws": ("state", "region"), "azure": ("deploy_identity", "tenant_id"),
                    "gcp": ("deploy_identity", "provider")}
@@ -37,9 +37,9 @@ def _result_problems(company, account, outputs):
     """
     problems = (_field_problems("account", account, _ACCOUNT_REQUIRED, _ACCOUNT_ALLOWED)
                 + _field_problems("outputs", outputs, _OUTPUTS, _OUTPUTS))
-    if isinstance(outputs, dict) and "enforced_by" in outputs:
+    if isinstance(account, dict) and "enforced_by" in account:
         guardrails = company["guardrails"]
-        problems += _field_problems("outputs.enforced_by", outputs["enforced_by"],
+        problems += _field_problems("account.enforced_by", account["enforced_by"],
                                     guardrails, guardrails)
     return problems
 
@@ -119,7 +119,7 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
                      "env": boundary.env, "region": boundary.region},
         "state": outputs["state"],
         "identity": outputs["deploy_identity"],
-        "guardrails": {name: {"value": value, "enforced_by": outputs["enforced_by"][name]}
+        "guardrails": {name: {"value": value, "enforced_by": account["enforced_by"][name]}
                        for name, value in guardrails.items()},
         "naming": {"pattern": _naming_pattern(company, boundary)},
         "tags": boundary_tags(company, boundary, today=today),

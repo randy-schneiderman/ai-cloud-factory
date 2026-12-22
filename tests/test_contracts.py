@@ -81,11 +81,6 @@ def test_app_modules_take_the_documented_context(cloud, render_cloud, documented
     assert set(module["context"]) == inside_brackets(cell("context", 1))
 
 
-def test_deploy_workflow_is_the_companys_mirror(render_kind):
-    assert render_kind("aws", "boundary")["module"]["boundary"]["deploy_workflow"] == (
-        "acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0")
-
-
 def handoff_schema():
     text = resources.files("cloud_factory").joinpath("data/schemas/handoff.v1.json").read_text()
     return json.loads(text)

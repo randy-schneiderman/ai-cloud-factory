@@ -23,12 +23,12 @@ def parts(company, make_request, approved):
     return {
         "company": company,
         "boundary": boundary,
-        "account": {"cloud_id": "111122223333", "admin_role": None},
+        "account": {"cloud_id": "111122223333", "admin_role": None,
+                    "enforced_by": {name: "cloud" for name in ENFORCED}},
         "outputs": {
             "state": {"bucket": "acme-orders-dev-tfstate", "prefix": "apps/",
                       "region": "us-east-1"},
             "deploy_identity": {"deploy_as": "deployer", "auth": "oidc"},
-            "enforced_by": {name: "cloud" for name in ENFORCED},
         },
         "approved": approved,
         "today": TODAY,
@@ -124,23 +124,23 @@ def test_unexpected_field_named_but_not_shown(parts, path):
 
 
 def test_guardrail_without_enforcer_rejected(parts):
-    del parts["outputs"]["enforced_by"]["public_ip"]
-    parts["outputs"]["enforced_by"]["public_ips"] = "cloud"
+    del parts["account"]["enforced_by"]["public_ip"]
+    parts["account"]["enforced_by"]["public_ips"] = "cloud"
     assert [problem.split(":")[0] for problem in problems_of(parts)] == [
-        "outputs.enforced_by.public_ip", "outputs.enforced_by.public_ips"]
+        "account.enforced_by.public_ip", "account.enforced_by.public_ips"]
 
 
 @pytest.mark.parametrize("path", [
     ("account", "cloud_id"), ("outputs", "state"), ("outputs", "deploy_identity"),
-    ("outputs", "enforced_by")])
+    ("account", "enforced_by")])
 def test_missing_result_rejected(parts, path):
     del parts[path[0]][path[1]]
     assert f"{'.'.join(path)}: is required but missing" in problems_of(parts)
 
 
 def test_result_that_is_not_a_map_rejected(parts):
-    parts["outputs"]["enforced_by"] = None
-    assert problems_of(parts) == ["outputs.enforced_by: must be a set of named settings"]
+    parts["account"]["enforced_by"] = None
+    assert problems_of(parts) == ["account.enforced_by: must be a set of named settings"]
 
 
 def test_result_breaking_the_schema_rejected(parts):

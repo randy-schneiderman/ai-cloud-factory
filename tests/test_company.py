@@ -167,7 +167,7 @@ def test_unknown_places_and_sources_reported(company_doc):
 def test_every_reference_problem_is_reported(company_doc):
     company_doc["factory_version"] = "9.9.9"
     company_doc["policies"] = [{"name": "p", "place": "nowhere", "file": "p.json"}]
-    company_doc["iam"]["extra_access"] = [{"group": "g", "role": "reader", "place": "elsewhere"}]
+    company_doc["iam"]["extra_access"] = [{"group": "team-orders", "role": "reader", "place": "elsewhere"}]
     company_doc["catalog"]["approved"] = {"aws/mine": {"source": "private", "version": "1.0.0"},
                                           "aws/account": False}
     company_doc["exceptions"] = [{**public_ip_exception(), "value": "maybe"}]
@@ -286,3 +286,45 @@ def test_reference_checks_leave_malformed_parts_to_the_schema(company, path, jun
 def test_exception_list_message_names_the_actual_fault(company_doc, guardrail, value, message):
     company_doc["exceptions"] = [{**public_ip_exception(), "guardrail": guardrail, "value": value}]
     assert problems(company_doc) == [f"exceptions[0].value: {message}"]
+
+
+def test_every_group_named_must_be_listed(company_doc):
+    company_doc["iam"].update(
+        platform_group="ops", trusted=[{"group": "devs", "boundaries": ["*"]}],
+        extra_access=[{"group": "money", "role": "billing_reader", "place": "platform"}])
+    assert problems(company_doc) == [
+        f"{path}: {group} is not in iam.groups; add it with its ID"
+        for path, group in (("iam.platform_group", "ops"), ("iam.trusted[0].group", "devs"),
+                            ("iam.extra_access[0].group", "money"))]
+
+
+def test_groups_are_required(company_doc):
+    del company_doc["iam"]["groups"]
+    assert "iam.groups: is required but missing" in problems(company_doc)
+
+
+@pytest.mark.parametrize("name", ["Ops", "1ops", "-ops", "o ps", "ops@acme.com"])
+def test_group_names_are_friendly_names(name, company_doc):
+    company_doc["iam"]["groups"][name] = "id"
+    [problem] = problems(company_doc)
+    assert problem.startswith(f"iam.groups.{name}: must be a group name")
+
+
+@pytest.mark.parametrize("change", [
+    {},
+    {"guardrails": {"audit_logs": "local"},
+     "exceptions": [{"guardrail": "audit_logs", "value": "central", "boundaries": ["a"],
+                     "reason": "r", "expires": "2027-01-01"}]}])
+def test_central_logs_need_somewhere_to_go(change, company_doc):
+    del company_doc["org"]["audit_log_destination"]
+    company_doc.setdefault("guardrails", {}).update(change.get("guardrails", {}))
+    if "exceptions" in change:
+        company_doc["exceptions"] = change["exceptions"]
+    assert problems(company_doc) == [
+        "org.audit_log_destination: is required when audit_logs is central"]
+
+
+def test_local_logs_need_no_destination(company_doc):
+    del company_doc["org"]["audit_log_destination"]
+    company_doc["guardrails"]["audit_logs"] = "local"
+    assert effective_company(company_doc)

@@ -116,6 +116,7 @@ def test_factory_roots_escape_every_block(company, boundaries, approved):
     company["tags"] = {CODE: CODE}
     company["org"]["root_id"] = CODE
     company["mirror"]["factory_repo"] = CODE
+    company["iam"]["groups"] = {"platform-team": CODE, CODE: CODE}
     approved = {name: replace(item, source_url=CODE) for name, item in approved.items()}
     boundary = replace(boundaries[0], app=CODE, region=CODE, team_repo=CODE,
                        owner_group=CODE, network={"id": CODE, "subnets": [CODE]})
@@ -199,8 +200,9 @@ def test_boundary_without_admin_role_assumes_none(company, boundaries, approved)
 
 
 def test_factory_roots_return_the_contract_outputs(render_kind):
-    for name, outputs in (("foundation", ["place_ids"]), ("account", ["cloud_id", "admin_role"]),
-                          ("boundary", ["state", "deploy_identity", "enforced_by"])):
+    for name, outputs in (("foundation", ["place_ids"]),
+                          ("account", ["cloud_id", "admin_role", "enforced_by"]),
+                          ("boundary", ["state", "deploy_identity"])):
         assert render_kind("aws", name)["output"] == {
             output: {"value": f"${{module.{name}.{output}}}"} for output in outputs}
 
@@ -219,19 +221,19 @@ def test_factory_module_inputs(company, boundaries, approved):
                                TODAY)["module"]["boundary"]
     assert boundary["network"] is None
     assert boundary["state_bucket"] == "acme-orders-prod-tfstate"
-    assert boundary["deploy_workflow"] == (
+    assert boundary["deploy_subject"] == (
+        "repo:acme@1234567/orders@7654321:environment:prod:job_workflow_ref:"
         "acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0")
     assert boundary["boundary"]["cloud_id"] == "111122223333"
 
 
-def test_expired_exceptions_not_sent_to_foundation(company, approved):
-    exception = {"guardrail": "public_ip", "value": "allowed",
-                 "boundaries": ["acme-orders-dev"], "reason": "test"}
-    expired = {**exception, "expires": "2026-12-21"}
-    current = {**exception, "expires": "2026-12-22"}
-    company["exceptions"] = [expired, current]
-    doc = render_foundation(company, approved, TODAY, {})
-    assert doc["module"]["foundation"]["exceptions"] == [current]
+def test_foundation_is_told_no_guardrails_or_access(company, approved):
+    company["exceptions"] = [{"guardrail": "public_ip", "value": "allowed", "reason": "test",
+                              "boundaries": ["acme-orders-dev"], "expires": "2026-12-22"}]
+    module = render_foundation(company, approved, TODAY, {})["module"]["foundation"]
+    assert set(module) == {"source", "company", "starting_point", "org", "hierarchy",
+                           "policies", "tags"}
+    assert set(module["org"]) == {"root_id", "billing_id"}
 
 
 def test_expired_exceptions_not_applied_to_a_boundary(company, boundaries, approved):
@@ -367,3 +369,45 @@ def test_account_must_be_the_supplied_subscription(company, boundaries, approved
         f"account.cloud_id: must be {SUBSCRIPTION}, the subscription the request gave"]
     account = {"cloud_id": SUBSCRIPTION.upper()}
     assert render_boundary(company, boundary, account, approved, TODAY)
+
+
+def account_module(company, boundary, approved, today=TODAY):
+    return render_account(company, boundary, {boundary.place: "p"}, approved,
+                          today)["module"]["account"]
+
+
+def test_account_access(company, boundaries, approved):
+    company["iam"]["groups"] = {name: f"id-{name}" for name in
+                                ("platform-team", "team-orders", "a", "b", "c", "d")}
+    company["iam"]["trusted"] = [{"group": "d", "boundaries": ["*"]}]
+    company["iam"]["extra_access"] = [
+        {"group": "b", "role": "billing_reader", "place": "workloads/nonprod"},  # the place
+        {"group": "a", "role": "auditor", "place": "workloads"},                 # above it
+        {"group": "c", "role": "reader", "place": "workloads/prod"},             # beside it
+        {"group": "c", "role": "reader", "place": "workloads/non"},              # not above
+        {"group": "c", "role": "reader", "place": "workloads/nonprod/x"},        # below it
+        {"group": "platform-team", "role": "reader", "place": "workloads"}]      # repeated
+    assert account_module(company, boundaries[0], approved)["access"] == [
+        {"group_id": "id-a", "role": "auditor"},
+        {"group_id": "id-b", "role": "billing_reader"},
+        {"group_id": "id-platform-team", "role": "reader"},
+        {"group_id": "id-team-orders", "role": "reader"}]
+
+
+@pytest.mark.parametrize("value,destination", [
+    ("central", "arn:aws:s3:::acme-audit-logs"), ("local", None)])
+def test_account_log_destination(value, destination, company, boundaries, approved):
+    company["exceptions"] = [{"guardrail": "audit_logs", "value": value, "reason": "test",
+                              "boundaries": ["acme-orders-dev"], "expires": "2026-12-22"}]
+    module = account_module(company, boundaries[0], approved)
+    assert module["log_destination"] == destination
+    assert module["guardrails"]["audit_logs"] == value
+    assert set(module["org"]) == {"root_id", "billing_id"}
+
+
+def test_deploy_subject_is_the_same_on_every_cloud(render_kind):
+    subjects = {render_kind(cloud, "boundary")["module"]["boundary"]["deploy_subject"]
+                for cloud in ("azure", "aws", "gcp")}
+    assert subjects == {
+        "repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:"
+        "acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"}

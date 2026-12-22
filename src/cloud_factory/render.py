@@ -15,11 +15,15 @@ from .apps import Use
 from .boundaries import (Boundary, account_id_problems, boundary_tags, network_of,
                          state_bucket_name)
 from .catalog import CatalogItem
-from .company import guardrails_for, unexpired_exceptions
+from .company import guardrails_for
 from .errors import SpecError
 
 _REQUIRED_VERSION = ">= 1.11.0"  # S3 native state locking
 _STATE_FILE = "terraform.tfstate"
+# The one workflow a team's deploy identity trusts, in the company's copy of the factory.
+_DEPLOY_WORKFLOW = ".github/workflows/app-deploy.yml"
+# What modules are told about the organization. The rest of `org` is for the factory.
+_ORG = ("root_id", "billing_id", "parent_id")
 _BACKENDS = {"aws": "s3", "azure": "azurerm", "gcp": "gcs"}
 _PROVIDERS = {"aws": "aws", "azure": "azurerm", "gcp": "google"}
 # Optional in the state schema, but the backend cannot do without them.
@@ -137,9 +141,37 @@ def _document_problems(policies, documents):
                for name in documents if name not in names])
 
 
+def _org(company):
+    return {key: company["org"][key] for key in _ORG if key in company["org"]}
+
+
+def _access(company, boundary):
+    """Who may read the boundary: its team, the platform team and the grants at or above its
+    place. Every role is read-only."""
+    iam = company["iam"]
+    grants = [(boundary.owner_group, "reader"), (iam["platform_group"], "reader")]
+    grants += [(extra["group"], extra["role"]) for extra in iam["extra_access"]
+               if f"{boundary.place}/".startswith(f"{extra['place']}/")]
+    # Two names may stand for one group, so grants are compared by ID.
+    unique = sorted({(iam["groups"][group], role) for group, role in grants})
+    return [{"group_id": group_id, "role": role} for group_id, role in unique]
+
+
+def _deploy_subject(company, boundary):
+    """The `sub` of the GitHub token that may deploy to the boundary, in GitHub's immutable
+    format with a customized subject of repo, context and job_workflow_ref."""
+    owner, _, name = boundary.team_repo.partition("/")
+    ids = boundary.team_repo_ids
+    workflow = (f"{company['mirror']['factory_repo']}/{_DEPLOY_WORKFLOW}"
+                f"@refs/tags/v{company['factory_version']}")
+    return (f"repo:{owner}@{ids['owner']}/{name}@{ids['repository']}"
+            f":environment:{boundary.env}:job_workflow_ref:{workflow}")
+
+
 def render_foundation(company: dict, approved: dict[str, CatalogItem], today: date,
                       policy_documents: dict[str, str]) -> dict:
-    """The organization-wide root. `company` is the effective settings.
+    """The organization-wide root: the hierarchy and the company's own policies. Guardrails are
+    applied to each boundary by `account`. `company` is the effective settings.
 
     `policy_documents` maps each policy's name to the text of its file.
     """
@@ -148,12 +180,11 @@ def render_foundation(company: dict, approved: dict[str, CatalogItem], today: da
     if problems:
         raise SpecError(problems)
     inputs = {key: company[key] for key in
-              ("company", "starting_point", "org", "hierarchy", "iam", "guardrails", "networks",
-               "mirror", "tags")}
+              ("company", "starting_point", "hierarchy", "tags")}
+    inputs["org"] = _org(company)
     inputs["policies"] = [{"name": policy["name"], "place": policy["place"],
                            "document": policy_documents[policy["name"]]}
                           for policy in company["policies"]]
-    inputs["exceptions"] = unexpired_exceptions(company, today)
     provider = _provider(company["cloud"], company["factory_state"].get("region"),
                          company["tags"])
     return _factory_root(company, "foundation", inputs, approved, "foundation", provider,
@@ -172,19 +203,22 @@ def render_account(company: dict, boundary: Boundary, place_ids: dict[str, str],
     if problems:
         raise SpecError(problems)
     tags = boundary_tags(company, boundary, today=today)
+    guardrails = guardrails_for(company, boundary.id, today)
+    central = guardrails["audit_logs"] == "central"
     inputs = {
         "boundary": {**_boundary_inputs(boundary), "place_id": place_ids[boundary.place],
                      "existing_id": boundary.existing_id},
-        "owner_group": boundary.owner_group,
-        "org": company["org"],
-        "guardrails": guardrails_for(company, boundary.id, today),
+        "access": _access(company, boundary),
+        "org": _org(company),
+        "guardrails": guardrails,
+        "log_destination": company["org"]["audit_log_destination"] if central else None,
         "tags": tags,
         "network": network_of(boundary),
     }
     provider = _provider(company["cloud"], company["factory_state"].get("region"), tags)
     return _factory_root(company, "account", inputs, approved,
                          f"boundaries/{boundary.id}/account", provider,
-                         ("cloud_id", "admin_role"))
+                         ("cloud_id", "admin_role", "enforced_by"))
 
 
 def _account_problems(account):
@@ -214,9 +248,7 @@ def render_boundary(company: dict, boundary: Boundary, account: dict,
     tags = boundary_tags(company, boundary, today=today)
     inputs = {
         "boundary": {**_boundary_inputs(boundary), "cloud_id": account["cloud_id"]},
-        "team_repo": boundary.team_repo,
-        "deploy_workflow": (f"{company['mirror']['factory_repo']}/.github/workflows/"
-                            f"app-deploy.yml@refs/tags/v{company['factory_version']}"),
+        "deploy_subject": _deploy_subject(company, boundary),
         "guardrails": guardrails_for(company, boundary.id, today),
         "tags": tags,
         "network": network_of(boundary),
@@ -226,7 +258,7 @@ def render_boundary(company: dict, boundary: Boundary, account: dict,
                          account.get("admin_role"))
     return _factory_root(company, "boundary", inputs, approved,
                          f"boundaries/{boundary.id}/contents", provider,
-                         ("state", "deploy_identity", "enforced_by"))
+                         ("state", "deploy_identity"))
 
 
 def render_app(handoff: dict, uses: list[Use]) -> dict:

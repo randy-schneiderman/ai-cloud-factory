@@ -186,12 +186,38 @@ def label_problems(cloud: str, tags: dict) -> list[str]:
     return problems
 
 
+def _group_problems(iam):
+    """Every group the company spec names needs an ID in `iam.groups`."""
+    groups = iam.get("groups")
+    if not isinstance(groups, dict):
+        return []
+    named = [("iam.platform_group", iam.get("platform_group"))]
+    for key in ("trusted", "extra_access"):
+        named += [(f"iam.{key}[{index}].group", entry.get("group"))
+                  for index, entry in _entries(iam.get(key))]
+    return [f"{path}: {group} is not in iam.groups; add it with its ID"
+            for path, group in named if isinstance(group, str) and group not in groups]
+
+
+def _log_destination_problems(company):
+    """Central logs need somewhere to go, also when only an exception asks for them."""
+    logs = [_map(company.get("guardrails")).get("audit_logs")]
+    logs += [exception.get("value") for _, exception in _entries(company.get("exceptions"))
+             if exception.get("guardrail") == "audit_logs"]
+    if "central" in logs and "audit_log_destination" not in _map(company.get("org")):
+        return ["org.audit_log_destination: is required when audit_logs is central"]
+    return []
+
+
 def _reference_problems(company):
     """Problems with names that point at something else in the settings."""
     hierarchy = company.get("hierarchy")
     catalog = _map(company.get("catalog"))
-    extra_access = _map(company.get("iam")).get("extra_access")
+    iam = _map(company.get("iam"))
+    extra_access = iam.get("extra_access")
     return (_place_problems("iam.extra_access", extra_access, hierarchy)
+            + _group_problems(iam)
+            + _log_destination_problems(company)
             + _place_problems("policies", company.get("policies"), hierarchy)
             + _repeated_name_problems("catalog.sources", catalog.get("sources"))
             + _repeated_name_problems("networks", company.get("networks"))

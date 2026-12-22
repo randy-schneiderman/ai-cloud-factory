@@ -39,19 +39,26 @@ def company(company_doc):
 # What a company's own file says differently on each cloud.
 _PER_CLOUD = {
     "azure": {
-        "org": {"root_id": "00000000-0000-0000-0000-000000000000", "billing_id": "1234567"},
+        "org": {"root_id": "00000000-0000-0000-0000-000000000000", "billing_id": "1234567",
+                "audit_log_destination": "/subscriptions/s/storageAccounts/acmeaudit"},
+        "groups": {"platform-team": "11111111-1111-1111-1111-111111111111",
+                   "team-orders": "22222222-2222-2222-2222-222222222222"},
         "factory_state": {"bucket": "tfstate", "prefix": "factory/",
                           "storage_account": "acmefactorytfstate", "resource_group": "acme-factory"},
         "region": "eastus",
     },
     "aws": {
-        "org": {"root_id": "r-ab12", "billing_id": "111122223333"},
+        "org": {"root_id": "r-ab12", "billing_id": "111122223333",
+                "audit_log_destination": "arn:aws:s3:::acme-audit-logs"},
+        "groups": {"platform-team": "906790d2-0001", "team-orders": "906790d2-0002"},
         "factory_state": {"bucket": "acme-factory-tfstate", "prefix": "factory/",
                           "region": "us-east-1"},
         "region": "us-east-1",
     },
     "gcp": {
-        "org": {"root_id": "123456789012", "billing_id": "000000-000000-000000"},
+        "org": {"root_id": "123456789012", "billing_id": "000000-000000-000000",
+                "audit_log_destination": "storage.googleapis.com/acme-audit-logs"},
+        "groups": {"platform-team": "platform@acme.example", "team-orders": "orders@acme.example"},
         "factory_state": {"bucket": "acme-factory-tfstate", "prefix": "factory/"},
         "region": "us-east1",
     },
@@ -66,6 +73,7 @@ def make_company():
         settings = _PER_CLOUD[cloud]
         doc["cloud"] = cloud
         doc["org"] = dict(settings["org"])
+        doc["iam"]["groups"] = dict(settings["groups"])
         doc["factory_state"] = dict(settings["factory_state"])
         doc["guardrails"]["allowed_regions"] = [settings["region"]]
         return effective_company(doc)
@@ -212,14 +220,14 @@ def build(company, make_request, approved):
         boundary = expand_request(settings, make_request(envs=("dev",), network="shared-dev"),
                                   today=today)[0]
         account = {"cloud_id": "111122223333",
-                   "admin_role": "arn:aws:iam::111122223333:role/factory-admin"}
+                   "admin_role": "arn:aws:iam::111122223333:role/factory-admin",
+                   "enforced_by": {name: "pipeline" if name == "required_tags" else "cloud"
+                                   for name in settings["guardrails"]}}
         outputs = {
             "state": {"bucket": "acme-orders-dev-tfstate", "prefix": "apps/",
                       "region": "us-east-1"},
             "deploy_identity": {"deploy_as": "arn:aws:iam::111122223333:role/deploy",
                                 "auth": "oidc"},
-            "enforced_by": {name: "pipeline" if name == "required_tags" else "cloud"
-                            for name in settings["guardrails"]},
         }
         outputs.update(outputs_extra or {})
         return build_handoff(settings, boundary, account, outputs, approved, today)
@@ -289,10 +297,10 @@ def render_cloud(make_company, make_request):
             "state": {**where, "prefix": "apps/", **_RENDER[cloud]["state"]},
             "deploy_identity": {"deploy_as": "deployer", "auth": "oidc",
                                 **_RENDER[cloud]["identity"]},
-            "enforced_by": dict.fromkeys(company["guardrails"], "cloud"),
         }
-        handoff = build_handoff(company, boundary, {"cloud_id": _RENDER[cloud]["cloud_id"]},
-                                outputs, {item.item: item}, TODAY)
+        account = {"cloud_id": _RENDER[cloud]["cloud_id"],
+                   "enforced_by": dict.fromkeys(company["guardrails"], "cloud")}
+        handoff = build_handoff(company, boundary, account, outputs, {item.item: item}, TODAY)
         return render_app(handoff, [Use("api_postgres", item, {})])
     return render
 

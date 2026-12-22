@@ -4,10 +4,12 @@ factory_version: 0.1.0
 company: acme
 cloud: aws
 starting_point: new
-org: { root_id: r-ab12, billing_id: "111122223333" }
+org: { root_id: r-ab12, billing_id: "111122223333", audit_log_destination: "arn:aws:s3:::acme-audit-logs" }
 mirror: { factory_repo: acme/cloud-factory }
 factory_state: { bucket: acme-factory-tfstate, prefix: factory/, region: us-east-1 }
-iam: { platform_group: platform-team }
+iam:
+  platform_group: platform-team
+  groups: { platform-team: 906790d2-0000-0000-0000-000000000001, team-orders: 906790d2-0000-0000-0000-000000000002 }
 guardrails: { allowed_regions: [us-east-1] }
 catalog:
   sources:
