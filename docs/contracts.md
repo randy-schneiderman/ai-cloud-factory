@@ -307,18 +307,15 @@ The roles the deploy identity may grant, listed in its condition, include at lea
 
 ## State recovery
 
-An identity that writes state can also damage it, so state must be recoverable on every cloud.
-`boundary` sets this up. The deploy identity cannot change it.
+An identity that writes state can also damage it. So, on every cloud: **deleted or overwritten
+state stays recoverable for at least 30 days, and the deploy identity cannot shorten that.**
+`boundary` sets this up.
 
 | Cloud | Required on the state storage | Does the state access include deleting objects? |
 |---|---|---|
 | aws | versioning; old versions kept at least 30 days | yes, for the lock file: `s3:DeleteObject`, which only adds a delete marker. Never `s3:DeleteObjectVersion` or `s3:DeleteBucket` |
-| azure | blob versioning, blob soft delete and container soft delete, 30 days | yes: blobs and containers, both recoverable. Never deleting blob versions for good |
-| gcp | versioning; old versions kept at least 30 days | yes: `storage.objects.delete`, needed to overwrite state and to remove the lock. Never `storage.buckets.delete` |
-
-**Open on gcp:** the deploy identity should not be able to delete old versions, but
-`storage.objects.delete` covers them too and it cannot work without it. A 30 day soft delete
-policy on the bucket would keep such deletions recoverable. Not yet decided.
+| azure | blob versioning, blob soft delete and container soft delete, 30 days; old versions kept at least 30 days | yes: blobs and containers, both recoverable. Never deleting blob versions for good |
+| gcp | versioning and a soft delete policy of 30 days | yes: `storage.objects.delete`, needed to overwrite state and to remove the lock. It covers noncurrent versions too, which soft delete keeps recoverable. Never `storage.buckets.update` or `storage.buckets.delete` |
 
 ## Network
 
