@@ -19,8 +19,10 @@ _COMPANY_FILE_REQUIRES = ["schema", "factory_version", "company", "cloud"]
 
 def _pattern(validator, pattern, instance, schema):
     # Python's `$` also matches before a final newline; JSON Schema's does not.
-    if pattern.endswith("$"):
-        pattern = pattern[:-1] + r"\Z"
+    before = pattern[:-1]
+    escaped = (len(before) - len(before.rstrip("\\"))) % 2  # `\$` is a literal dollar sign
+    if pattern.endswith("$") and not escaped:
+        pattern = before + r"\Z"
     if instance == "" and schema.get("minLength"):
         return  # already reported as empty
     if validator.is_type(instance, "string") and not re.search(pattern, instance):
@@ -87,9 +89,9 @@ def _wrong_type(expected, value):
     return "must be " + " or ".join(words[name] for name in wanted)
 
 
-def _explain(error):
-    """Turn one schema error into `path: message` lines."""
-    path = list(error.absolute_path)
+def _explain(error, prefix=()):
+    """Turn one schema error into `path: message` lines. `prefix` leads to the checked value."""
+    path = [*prefix, *error.absolute_path]
     keyword, limit, value = error.validator, error.validator_value, error.instance
     custom = error.schema.get("x-message") if isinstance(error.schema, dict) else None
 
@@ -115,9 +117,9 @@ def _explain(error):
         message = f"must be {json.dumps(limit)}"
     elif keyword == "format":
         message = "must be a real date written as YYYY-MM-DD"
-    elif keyword == "minLength":
+    elif keyword == "minLength" and limit == 1:
         message = "must not be empty"
-    elif keyword in ("minItems", "minProperties"):
+    elif keyword in ("minItems", "minProperties") and limit == 1:
         message = "must list at least one entry"
     elif keyword == "uniqueItems":
         message = "lists the same entry twice"
@@ -137,6 +139,15 @@ def _settings_problems(doc):
         path = _join(["settings", *error.absolute_path])
         return [f"{path}: is not valid JSON Schema ({error.message})"]
     return []
+
+
+def value_problems(value, schema: dict, path: list) -> list[str]:
+    """Every problem with `value` under a schema that is not one of the published kinds.
+
+    Used for a catalog item's settings. `path` leads to `value`, such as ["use", 0, "settings"].
+    """
+    checker = _Validator(schema, format_checker=FormatChecker(["date"]))
+    return [line for error in checker.iter_errors(value) for line in _explain(error, path)]
 
 
 def validate(doc: dict, kind: str) -> None:

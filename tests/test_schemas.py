@@ -2,7 +2,7 @@ import pytest
 
 from cloud_factory.documents import load_yaml, parse_yaml
 from cloud_factory.errors import SpecError
-from cloud_factory.schemas import validate
+from cloud_factory.schemas import validate, value_problems
 
 from conftest import SAMPLES, sample
 
@@ -199,3 +199,17 @@ def test_not_a_map_is_a_spec_error():
 def test_unknown_kind_is_a_programming_error():
     with pytest.raises(ValueError):
         validate(sample("app"), "nonsense")
+
+
+@pytest.mark.parametrize("schema, value, message", [
+    ({"minLength": 3}, "a", "'a' is too short"),
+    ({"minItems": 2}, [1], "[1] is too short"),
+    ({"pattern": r"^a\$"}, "a$", None),
+    ({"pattern": r"^a\\$"}, "a\\\n", "does not match"),
+])
+def test_value_problems_for_a_schema_of_its_own(schema, value, message):
+    found = value_problems(value, schema, ["use", 0])
+    if message is None:
+        assert found == []
+    else:
+        assert len(found) == 1 and found[0].startswith("use[0]: ") and message in found[0]
