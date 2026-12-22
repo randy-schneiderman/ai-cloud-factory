@@ -1,0 +1,532 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "company/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "factory_version",
+    "company",
+    "cloud",
+    "starting_point",
+    "org",
+    "mirror",
+    "factory_state",
+    "hierarchy",
+    "iam",
+    "guardrails",
+    "naming",
+    "catalog",
+    "platform_team"
+  ],
+  "properties": {
+    "schema": {
+      "const": "company/v1"
+    },
+    "factory_version": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "x-message": "must be a version such as 1.2.0"
+    },
+    "company": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9]{1,11}$",
+      "x-message": "must be 2 to 12 lower-case letters or digits, starting with a letter"
+    },
+    "cloud": {
+      "enum": [
+        "azure",
+        "aws",
+        "gcp"
+      ]
+    },
+    "starting_point": {
+      "enum": [
+        "new",
+        "existing"
+      ]
+    },
+    "org": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root_id",
+        "billing_id"
+      ],
+      "properties": {
+        "root_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "billing_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "mirror": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "factory_repo"
+      ],
+      "properties": {
+        "factory_repo": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "x-message": "must be written as owner/name"
+        }
+      }
+    },
+    "factory_state": {
+      "$ref": "#/$defs/state"
+    },
+    "hierarchy": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[a-z0-9]([a-z0-9_-]*[a-z0-9])?(/[a-z0-9]([a-z0-9_-]*[a-z0-9])?)*$",
+        "x-message": "must be a lower-case path such as workloads/prod"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "iam": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform_group"
+      ],
+      "properties": {
+        "platform_group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trusted": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "group",
+              "boundaries"
+            ],
+            "properties": {
+              "group": {
+                "type": "string",
+                "minLength": 1
+              },
+              "boundaries": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "extra_access": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "group",
+              "role",
+              "place"
+            ],
+            "properties": {
+              "group": {
+                "type": "string",
+                "minLength": 1
+              },
+              "role": {
+                "enum": [
+                  "reader",
+                  "auditor",
+                  "billing_reader"
+                ]
+              },
+              "place": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "guardrails": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowed_regions",
+        "public_ip",
+        "public_storage",
+        "identity_keys",
+        "encryption_at_rest",
+        "audit_logs",
+        "required_tags"
+      ],
+      "properties": {
+        "allowed_regions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "public_ip": {
+          "enum": [
+            "denied",
+            "allowed"
+          ]
+        },
+        "public_storage": {
+          "enum": [
+            "denied",
+            "allowed"
+          ]
+        },
+        "identity_keys": {
+          "enum": [
+            "denied",
+            "allowed"
+          ]
+        },
+        "encryption_at_rest": {
+          "enum": [
+            "required",
+            "optional"
+          ]
+        },
+        "audit_logs": {
+          "enum": [
+            "central",
+            "local"
+          ]
+        },
+        "required_tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "policies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "place",
+          "file"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "place": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "guardrail",
+          "value",
+          "boundaries",
+          "reason",
+          "expires"
+        ],
+        "properties": {
+          "guardrail": {
+            "enum": [
+              "allowed_regions",
+              "public_ip",
+              "public_storage",
+              "identity_keys",
+              "encryption_at_rest",
+              "audit_logs",
+              "required_tags"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "boundaries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z0-9-]+$",
+              "x-message": "must be the exact name of one boundary, without wildcards"
+            },
+            "minItems": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expires": {
+            "type": "string",
+            "minLength": 1,
+            "format": "date"
+          }
+        }
+      }
+    },
+    "naming": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "boundary",
+        "resource"
+      ],
+      "properties": {
+        "boundary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "tags": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "networks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "env",
+          "region",
+          "id",
+          "subnets"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "env": {
+            "type": "string",
+            "minLength": 1
+          },
+          "region": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "subnets": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "catalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sources",
+        "approved"
+      ],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "url"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "approved": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?$",
+            "x-message": "must be written as <cloud>/<name>, such as aws/api-postgres"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "version"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+                "x-message": "must be a version such as 1.2.0"
+              },
+              "locked": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "platform_team": {
+      "$ref": "#/$defs/platform_team"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "starting_point"
+        ],
+        "properties": {
+          "starting_point": {
+            "const": "existing"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "org": {
+            "required": [
+              "parent_id"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bucket",
+        "prefix"
+      ],
+      "properties": {
+        "bucket": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prefix": {
+          "type": "string",
+          "minLength": 1
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storage_account": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resource_group": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "platform_team": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "discuss",
+        "work_items"
+      ],
+      "properties": {
+        "discuss": {
+          "type": "string",
+          "minLength": 1
+        },
+        "work_items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "system",
+            "project",
+            "template"
+          ],
+          "properties": {
+            "system": {
+              "type": "string",
+              "minLength": 1
+            },
+            "project": {
+              "type": "string",
+              "minLength": 1
+            },
+            "template": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "app/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "boundary",
+    "use"
+  ],
+  "properties": {
+    "schema": {
+      "const": "app/v1"
+    },
+    "boundary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "use": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "blueprint": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?$",
+            "x-message": "must be written as <cloud>/<name>, such as aws/api-postgres"
+          },
+          "solution": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?$",
+            "x-message": "must be written as <cloud>/<name>, such as aws/api-postgres"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "settings": {
+            "type": "object"
+          },
+          "no_blueprint_fits": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "x-message": "must say why no blueprint fits"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "blueprint"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "solution"
+                    ]
+                  }
+                ]
+              }
+            },
+            "then": {
+              "not": {},
+              "x-message": "needs either `blueprint` or `solution`"
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "solution"
+              ]
+            },
+            "then": {
+              "required": [
+                "no_blueprint_fits"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "blueprint"
+              ]
+            },
+            "then": {
+              "properties": {
+                "solution": {
+                  "not": {},
+                  "x-message": "cannot be combined with `blueprint`; use one entry for each"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "blueprint"
+              ],
+              "not": {
+                "required": [
+                  "solution"
+                ]
+              }
+            },
+            "then": {
+              "properties": {
+                "no_blueprint_fits": {
+                  "not": {},
+                  "x-message": "only belongs with `solution`"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 1
+    }
+  }
+}

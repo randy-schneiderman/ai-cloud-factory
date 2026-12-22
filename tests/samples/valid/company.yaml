@@ -1,0 +1,17 @@
+# A company's own file: only what differs from the defaults.
+schema: company/v1
+factory_version: 0.1.0
+company: acme
+cloud: aws
+starting_point: new
+org: { root_id: r-ab12, billing_id: "111122223333" }
+mirror: { factory_repo: acme/cloud-factory }
+factory_state: { bucket: acme-factory-tfstate, prefix: factory/, region: us-east-1 }
+iam: { platform_group: platform-team }
+guardrails: { allowed_regions: [us-east-1] }
+catalog:
+  sources:
+    - { name: public, url: "https://github.com/acme/cloud-factory-catalog.git" }
+platform_team:
+  discuss: "#platform-help"
+  work_items: { system: jira, project: PLAT, template: "https://example.com/work-item.md" }

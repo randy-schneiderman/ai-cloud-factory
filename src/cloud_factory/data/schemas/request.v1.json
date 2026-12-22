@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "request/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "app",
+    "owner_group",
+    "team_repo",
+    "cost_center",
+    "region",
+    "environments"
+  ],
+  "properties": {
+    "schema": {
+      "const": "request/v1"
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+      "x-message": "must start with a lower-case letter and use only lower-case letters, digits and hyphens, not ending with a hyphen"
+    },
+    "owner_group": {
+      "type": "string",
+      "minLength": 1
+    },
+    "team_repo": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "x-message": "must be written as owner/name"
+    },
+    "cost_center": {
+      "type": "string",
+      "minLength": 1
+    },
+    "region": {
+      "type": "string",
+      "minLength": 1
+    },
+    "environments": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z]([a-z0-9-]*[a-z0-9])?$",
+        "x-message": "must start with a lower-case letter and use only lower-case letters, digits and hyphens, not ending with a hyphen"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place"
+        ],
+        "properties": {
+          "place": {
+            "type": "string",
+            "minLength": 1
+          },
+          "network": {
+            "type": "string",
+            "minLength": 1
+          },
+          "region": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

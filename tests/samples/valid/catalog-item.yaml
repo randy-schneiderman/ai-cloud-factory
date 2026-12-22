@@ -1,0 +1,12 @@
+schema: catalog-item/v1
+item: aws/api-postgres
+tier: solution
+version: 1.2.0
+fits: A container API with a managed Postgres database
+needs_network: true
+uses: [aws/container-service@1.0.0, aws/postgres@2.1.0]
+outputs: [url, database_host]
+settings:
+  type: object
+  additionalProperties: false
+  properties: { size: { enum: [small, large] } }
