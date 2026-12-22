@@ -121,7 +121,8 @@ class CatalogRepo:
                    GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.com",
                    GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.com")
         subprocess.run(["git", "-C", str(self.path), "-c", "commit.gpgsign=false",
-                        "-c", "tag.gpgsign=false", *args],
+                        "-c", "tag.gpgsign=false",
+                        "-c", f"core.excludesFile={os.devnull}", *args],
                        check=True, capture_output=True, env=env)
 
     def write(self, path: str, version: str = "1.0.0", /, **fields):

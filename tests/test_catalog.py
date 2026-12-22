@@ -83,11 +83,7 @@ def test_git_variables_from_the_caller_are_ignored(catalog_repo, monkeypatch, tm
 @pytest.mark.parametrize("bad", [
     {"additionalProperties": False}, {"type": "object"},
     {"type": "object", "additionalProperties": True},
-    settings(patternProperties={"^x": {}}),
-    settings(properties={"a": {"$ref": "https://example.com/s.json"}}),
-    settings(properties={"a": {"$ref": "other.json#/a"}}),
-    settings(properties={"a": {"$dynamicRef": "https://example.com/s.json"}}),
-    settings(properties={"a": {"$ref": "#/$defs/missing"}})])
+    settings(patternProperties={"^x": {}})])
 def test_settings_schema_rules_apply_everywhere(bad, catalog_repo):
     catalog_repo.release(API, "1.0.0", settings=bad)
     for found in (problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0"),
@@ -111,8 +107,7 @@ def test_lock_must_be_a_real_setting(company, catalog_repo):
 
 
 def test_locked_value_must_fit_the_setting(company, catalog_repo):
-    sized = settings(properties={"size": {"$ref": "#/$defs/size"}},
-                     **{"$defs": {"size": {"enum": ["small", "large"]}}})
+    sized = settings(properties={"size": {"enum": ["small", "large"]}})
     catalog_repo.release(API, "1.0.0", settings=sized)
     approve(company, locked={"size": "enormous"})
     [problem] = problems(approved_items, company, {"public": catalog_repo.path})
@@ -209,3 +204,86 @@ def test_tier_rule_is_checked_even_when_the_item_has_other_faults(catalog_repo):
     catalog_repo.write(API, fits="", uses=["aws/absent@1.0.0"])
     found = "\n".join(problems(check_catalog, catalog_repo.path))
     assert "fits" in found and "aws/absent" in found
+
+
+def a_setting(**keywords):
+    return settings(properties={"a": keywords})
+
+
+@pytest.mark.parametrize("bad,keyword", [
+    (a_setting(**{"$ref": "#/type"}), "$ref"),
+    (a_setting(**{"$ref": "#/properties/a"}), "$ref"),
+    (a_setting(**{"$ref": "https://example.com/s.json"}), "$ref"),
+    (a_setting(**{"$dynamicRef": "#a"}), "$dynamicRef"),
+    (a_setting(**{"$recursiveRef": "#"}), "$recursiveRef"),
+    (a_setting(**{"$anchor": "x"}), "$anchor"),
+    (a_setting(**{"$dynamicAnchor": "x"}), "$dynamicAnchor"),
+    (a_setting(**{"$recursiveAnchor": True}), "$recursiveAnchor"),
+    (a_setting(**{"$id": "urn:a"}), "$id"),
+    (settings(**{"$defs": {"size": {"type": "string"}}}), "$defs"),
+    (settings(allOf=[{"$ref": "#"}]), "$ref"),
+    (a_setting(type="array", items={"$ref": "#"}), "$ref"),
+    (a_setting(type="object", properties={"b": {"not": {"$ref": "#"}}}), "$ref"),
+    (settings(**{"if": {"$ref": "#"}}), "$ref"),
+    (settings(dependentSchemas={"a": {"$ref": "#"}}), "$ref")])
+def test_settings_must_be_written_out_in_full(bad, keyword, company, catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=bad)
+    approve(company, locked={"a": "x"})
+    for found in (problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0"),
+                  problems(check_catalog, catalog_repo.path),
+                  problems(approved_items, company, {"public": catalog_repo.path})):
+        assert any(f".{keyword}: " in line and "write the setting out in full" in line
+                   for line in found)
+
+
+def test_values_and_setting_names_are_not_mistaken_for_keywords(catalog_repo):
+    data = {"$ref": "x", "$id": "y"}
+    catalog_repo.release(API, "1.0.0", settings=settings(properties={
+        "a": {"type": "object", "default": data, "const": data, "examples": [data],
+              "enum": [data]},
+        "$ref": {"type": "string"}}))
+    check_catalog(catalog_repo.path)
+
+
+def test_uses_must_name_an_item_of_the_same_cloud(catalog_repo):
+    catalog_repo.write("azure/modules/postgres")
+    catalog_repo.write(API, uses=["azure/postgres@1.0.0"])
+    [problem] = problems(check_catalog, catalog_repo.path)
+    assert problem.startswith(f"{API}/item.yaml: uses: azure/postgres ")
+    assert "cloud" in problem
+
+
+@pytest.mark.parametrize("folder", [
+    "asw/solutions/api", "item-at-root", "docs/example", "aws/solutions/api/nested"])
+def test_item_file_anywhere_else_is_rejected(folder, catalog_repo):
+    catalog_repo.write(API)
+    stray = catalog_repo.path / folder
+    stray.mkdir(parents=True)
+    (stray / "item.yaml").write_text("schema: catalog-item/v1\n", encoding="utf-8")
+    [problem] = problems(check_catalog, catalog_repo.path)
+    assert problem.startswith(f"{folder}/item.yaml: ")
+
+
+@pytest.mark.parametrize("content", [b"a: [", b"\xff\xfe", None])
+def test_unreadable_item_file_is_named_like_other_problems(content, catalog_repo):
+    catalog_repo.write(API)
+    file = catalog_repo.path / API / "item.yaml"
+    file.unlink()
+    if content is None:
+        file.mkdir()
+    else:
+        file.write_bytes(content)
+    [problem] = problems(check_catalog, catalog_repo.path)
+    assert problem.startswith(f"{API}/item.yaml: ")
+    assert str(catalog_repo.path) not in problem
+
+
+def test_branch_named_like_the_tag_is_not_read(catalog_repo):
+    catalog_repo.release(API, "1.0.0", fits="tagged")
+    catalog_repo.write(API, fits="branch")
+    catalog_repo.git("commit", "--quiet", "--all", "-m", "later")
+    catalog_repo.git("branch", "aws/api-postgres/v1.0.0")
+    catalog_repo.git("branch", "aws/api-postgres/v2.0.0")
+    assert load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0").fits == "tagged"
+    with pytest.raises(SpecError, match="no usable tag"):
+        load_item(catalog_repo.path, URL, "aws/api-postgres", "2.0.0")

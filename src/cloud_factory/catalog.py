@@ -7,10 +7,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
-from referencing import Registry
-from referencing.exceptions import Unresolvable
-from referencing.jsonschema import DRAFT202012
 
 from .documents import load_yaml, parse_yaml
 from .errors import SpecError
@@ -26,6 +22,14 @@ _RESERVED_SETTINGS = ("source", "version", "providers", "count", "for_each", "de
 # Matched in full, so neither can be read by git as an option or lead out of the item's folder.
 _ITEM = re.compile(r"(azure|aws|gcp)/[a-z]([a-z0-9-]*[a-z0-9])?")
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+# Settings are copied into the handoff file, so they cannot point anywhere, even at themselves.
+_REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef", "$defs", "$id", "$anchor",
+                       "$dynamicAnchor", "$recursiveAnchor")
+# The JSON Schema keywords that hold further schemas: one, a list, or a map of name to schema.
+_ONE_SCHEMA = ("additionalProperties", "items", "contains", "not", "if", "then", "else",
+               "propertyNames", "unevaluatedItems", "unevaluatedProperties", "contentSchema")
+_LIST_OF_SCHEMAS = ("allOf", "anyOf", "oneOf", "prefixItems")
+_MAP_OF_SCHEMAS = ("properties", "patternProperties", "dependentSchemas")
 
 
 @dataclass(frozen=True)
@@ -45,29 +49,22 @@ class CatalogItem:
 
 # ---- rules for one item.yaml, shared by load_item and check_catalog ----
 
-def _reference_problems(node, resolver, path):
-    """A `$ref` must point at something inside the settings schema itself."""
-    if isinstance(node, list):
-        return [problem for index, child in enumerate(node)
-                for problem in _reference_problems(child, resolver, f"{path}[{index}]")]
-    if not isinstance(node, dict):
+def _reference_problems(schema, path):
+    """Find reference keywords. Only schemas are searched, not setting names or values."""
+    if not isinstance(schema, dict):
         return []
-    if isinstance(node.get("$id"), str):
-        resolver = resolver.in_subresource(DRAFT202012.create_resource(node))
-    problems = []
-    for key, value in node.items():
-        where = f"{path}.{key}"
-        if key in ("$ref", "$dynamicRef") and isinstance(value, str):
-            if not value.startswith("#"):
-                problems.append(f"{where}: must point inside this schema, starting with #")
-                continue
-            try:
-                resolver.lookup(value)
-            except (Unresolvable, ValueError, TypeError):
-                problems.append(f"{where}: {value} points at nothing")
-        else:
-            problems += _reference_problems(value, resolver, where)
-    return problems
+    problems = [f"{path}.{key}: is not allowed; write the setting out in full"
+                for key in schema if key in _REFERENCE_KEYWORDS]
+    children = [(f"{path}.{key}", schema[key]) for key in _ONE_SCHEMA if key in schema]
+    for key in _LIST_OF_SCHEMAS:
+        if isinstance(schema.get(key), list):
+            children += [(f"{path}.{key}[{index}]", child)
+                         for index, child in enumerate(schema[key])]
+    for key in _MAP_OF_SCHEMAS:
+        if isinstance(schema.get(key), dict):
+            children += [(f"{path}.{key}.{name}", child) for name, child in schema[key].items()]
+    return problems + [problem for where, child in children
+                       for problem in _reference_problems(child, where)]
 
 
 def _settings_problems(settings):
@@ -85,12 +82,7 @@ def _settings_problems(settings):
     if isinstance(properties, dict):
         problems += [f"settings.properties.{name}: {name} is a reserved name; rename the setting"
                      for name in properties if name in _RESERVED_SETTINGS]
-    try:
-        Draft202012Validator.check_schema(settings)
-    except SchemaError:
-        return problems  # already reported; references cannot be followed in a broken schema
-    root = Registry().resolver_with_root(DRAFT202012.create_resource(settings))
-    return problems + _reference_problems(settings, root, "settings")
+    return problems + _reference_problems(settings, "settings")
 
 
 def _item_problems(doc):
@@ -176,19 +168,13 @@ def load_item(clone: Path, source_url: str, item: str, version: str) -> CatalogI
 def _lock_problems(where, item, locked):
     """A locked value must be for a declared setting and be one that setting accepts."""
     properties = item.settings.get("properties", {})
-    validator = Draft202012Validator(item.settings)
     problems = []
     for name, value in locked.items():
         if name not in properties:
             problems.append(f"{where}.{name}: is not a setting of {item.item}")
             continue
-        try:
-            # `descend` resolves a `$ref` against the whole settings schema.
-            problems += [f"{where}.{name}: {error.message}"
-                         for error in validator.descend(value, properties[name])]
-        except RecursionError:
-            problems.append(f"{where}.{name}: cannot be checked; "
-                            "the setting's `$ref` goes in a circle")
+        problems += [f"{where}.{name}: {error.message}"
+                     for error in Draft202012Validator(properties[name]).iter_errors(value)]
     return problems
 
 
@@ -221,15 +207,15 @@ def check_catalog(root: Path) -> None:
     """Check every item of the catalog at `root` as its files stand now."""
     root = Path(root)
     problems, tiers, used = [], {}, []
-    files = [file for cloud in _CLOUDS for file in sorted((root / cloud).rglob("item.yaml"))]
+    files = sorted(root.rglob("item.yaml"))
     if not files:
         raise SpecError([f"{root}: there are no catalog items here"])
     for file in files:
         where = file.relative_to(root).as_posix()
         parts = where.split("/")
-        if len(parts) != 4 or parts[1] not in _TIER_FOLDERS:
-            problems.append(f"{where}: must be at <cloud>/<{'|'.join(_TIER_FOLDERS)}>"
-                            "/<name>/item.yaml")
+        if len(parts) != 4 or parts[0] not in _CLOUDS or parts[1] not in _TIER_FOLDERS:
+            problems.append(f"{where}: must be at <{'|'.join(_CLOUDS)}>/"
+                            f"<{'|'.join(_TIER_FOLDERS)}>/<name>/item.yaml")
             continue
         cloud, folder, name, _ = parts
         item, tier = f"{cloud}/{name}", _TIER_FOLDERS[folder]
@@ -239,19 +225,24 @@ def check_catalog(root: Path) -> None:
         try:
             doc = load_yaml(file)
         except SpecError as error:
-            problems += error.problems
+            problems += [f"{where}: {problem.removeprefix(f'{file}: ')}"
+                         for problem in error.problems]
             continue
         found = _item_problems(doc)
         problems += [f"{where}: {problem}"
                      for problem in found + _place_problems(doc, item, folder)]
         if isinstance(doc.get("uses"), list):
-            used.append((where, tier, [entry for entry in doc["uses"] if isinstance(entry, str)]))
+            entries = [entry for entry in doc["uses"] if isinstance(entry, str)]
+            used.append((where, cloud, tier, entries))
     # Checked last, once every item's tier is known. The version after `@` may differ from the
     # one on disk, because items are released separately.
-    for where, tier, uses in used:
+    for where, cloud, tier, uses in used:
         for entry in uses:
             other = entry.partition("@")[0]
-            if other not in tiers:
+            if other.partition("/")[0] != cloud:
+                problems.append(f"{where}: uses: {other} is for another cloud; "
+                                f"only {cloud} items can be used")
+            elif other not in tiers:
                 problems.append(f"{where}: uses: {other} is not in this catalog")
             elif _TIERS.index(tiers[other]) >= _TIERS.index(tier):
                 problems.append(f"{where}: uses: a {tier} can only use lower tiers, "
