@@ -84,3 +84,19 @@ def app_doc():
 @pytest.fixture
 def catalog_item_doc():
     return sample("catalog-item")
+
+
+@pytest.fixture
+def make_request():
+    """A valid request. `region`, `place` and `network` apply to every environment."""
+    def make(app: str = "orders", envs=("dev", "prod"), region: str = "us-east-1",
+             place: str = "workloads/nonprod", network: str | None = None) -> dict:
+        doc = sample("request")
+        doc["app"] = app
+        doc["region"] = region
+        environment = {"place": place}
+        if network is not None:
+            environment["network"] = network
+        doc["environments"] = {env: dict(environment) for env in envs}
+        return doc
+    return make

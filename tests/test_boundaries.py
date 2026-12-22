@@ -1,0 +1,202 @@
+import hashlib
+from dataclasses import FrozenInstanceError
+
+import pytest
+
+from cloud_factory.boundaries import (Boundary, boundary_tags, check_requests, expand_request,
+                                      state_bucket_name)
+from cloud_factory.errors import SpecError
+
+NETWORK = {"name": "shared-prod", "env": "prod", "region": "us-east-1", "id": "vpc-0abc",
+           "subnets": ["subnet-0abc"]}
+
+
+def problems(call, *args):
+    with pytest.raises(SpecError) as error:
+        call(*args)
+    return error.value.problems
+
+
+def test_one_boundary_per_environment(company, request_doc):
+    assert [b.id for b in expand_request(company, request_doc)] == ["acme-orders-dev",
+                                                                   "acme-orders-prod"]
+
+
+def test_boundary_carries_the_request(company, make_request):
+    company["networks"] = [dict(NETWORK)]
+    request = make_request(envs=["prod"], place="workloads/prod", network="shared-prod")
+    [b] = expand_request(company, request)
+    assert b == Boundary(
+        id="acme-orders-prod", cloud="aws", app="orders", env="prod", region="us-east-1",
+        place="workloads/prod", cost_center="1234", owner_group="team-orders",
+        team_repo="acme/orders", network=NETWORK)
+    with pytest.raises(FrozenInstanceError):
+        b.id = "other"
+
+
+def test_no_network_named_means_none(company, request_doc):
+    assert [b.network for b in expand_request(company, request_doc)] == [None, None]
+
+
+def test_environment_region_wins(company, make_request):
+    company["guardrails"]["allowed_regions"] = ["us-east-1", "us-west-2"]
+    request = make_request()
+    request["environments"]["prod"]["region"] = "us-west-2"
+    assert [b.region for b in expand_request(company, request)] == ["us-east-1", "us-west-2"]
+
+
+def test_invalid_request_reports_schema_problems(company, make_request):
+    request = make_request()
+    del request["cost_center"]
+    request["version"] = "1.0.0"
+    found = problems(expand_request, company, request)
+    assert any(line.startswith("cost_center:") for line in found)
+    assert any(line.startswith("version:") for line in found)
+
+
+def test_same_id_from_two_requests_rejected(company, make_request):
+    with pytest.raises(SpecError, match="acme-a-b-c.*one.yaml.*two.yaml"):
+        check_requests(company, {"one.yaml": make_request(app="a-b", envs=["c"]),
+                                 "two.yaml": make_request(app="a", envs=["b-c"])})
+
+
+def test_same_id_within_one_request_rejected(company, request_doc):
+    company["naming"]["boundary"] = "{org}-{app}"
+    [line] = problems(expand_request, company, request_doc)
+    assert "acme-orders" in line and "dev" in line and "prod" in line
+
+
+def test_all_requests_checked_together(company, make_request):
+    found = problems(check_requests, company, {
+        "one.yaml": make_request(app="a-b", envs=["c"], place="nowhere"),
+        "two.yaml": make_request(app="a", envs=["b-c"]),
+        "three.yaml": {**make_request(), "app": "Orders"},
+    })
+    assert any(line.startswith("one.yaml: environments.c.place:") for line in found)
+    assert any(line.startswith("three.yaml: app:") for line in found)
+    assert any("acme-a-b-c" in line for line in found)
+    assert len(found) == 3
+
+
+def test_check_requests_returns_boundaries_in_file_order(company, make_request):
+    result = check_requests(company, {"b.yaml": make_request(app="bee", envs=["dev"]),
+                                      "a.yaml": make_request(app="ant", envs=["dev"])})
+    assert [b.id for b in result] == ["acme-ant-dev", "acme-bee-dev"]
+
+
+@pytest.mark.parametrize("cloud,limit", [("gcp", 30), ("aws", 50), ("azure", 64)])
+def test_id_too_long_rejected_with_limit(cloud, limit, make_company, make_request):
+    with pytest.raises(SpecError, match=str(limit)):
+        expand_request(make_company(cloud), make_request(app="a" * 60))
+
+
+@pytest.mark.parametrize("cloud,limit", [("gcp", 30), ("aws", 50), ("azure", 64)])
+def test_id_at_the_limit_accepted(cloud, limit, make_company, make_request):
+    company = make_company(cloud)
+    region = company["guardrails"]["allowed_regions"][0]
+    app = "a" * (limit - len("acme--dev"))
+    [b] = expand_request(company, make_request(app=app, envs=["dev"], region=region))
+    assert len(b.id) == limit
+
+
+@pytest.mark.parametrize("pattern,app,fault", [
+    ("{app}", "abc", "at least 6"),
+    ("1-{app}", "abcdef", "start with a letter"),
+    ("{app}-{env}-", "abcdef", "end in a hyphen")])
+def test_gcp_project_id_rules(pattern, app, fault, make_company, make_request):
+    company = make_company("gcp")
+    company["naming"]["boundary"] = pattern
+    request = make_request(app=app, envs=["d"], region="us-east1")
+    [line] = problems(expand_request, company, request)
+    assert line.startswith("environments.d:") and fault in line
+
+
+@pytest.mark.parametrize("pattern", ["{org}-{team}", "{org}_{app}_{env}", "{Org}-{app}",
+                                     "{org}-{app-{env}", "{org}-{}"])
+def test_bad_naming_pattern_reported_once(company, make_request, pattern):
+    company["naming"]["boundary"] = pattern
+    found = problems(check_requests, company, {"one.yaml": make_request(),
+                                               "two.yaml": make_request(app="billing")})
+    assert len(found) == 1
+    assert found[0].startswith("naming.boundary:")
+
+
+def test_bad_pattern_does_not_hide_other_problems(company, make_request):
+    company["naming"]["boundary"] = "{org}_{app}_{env}"
+    found = problems(check_requests, company,
+                     {"one.yaml": make_request(envs=["dev"], place="nowhere")})
+    assert [line.split(":")[0] for line in found] == ["naming.boundary", "one.yaml"]
+
+
+def test_region_place_and_network_must_exist(company, make_request):
+    request = make_request(envs=["dev"], region="mars-1", place="nowhere", network="ghost")
+    found = problems(expand_request, company, request)
+    assert len(found) == 3
+    assert any(line.startswith("region: mars-1") for line in found)
+    assert any(line.startswith("environments.dev.place: nowhere") for line in found)
+    assert any(line.startswith("environments.dev.network: ghost") for line in found)
+
+
+@pytest.mark.parametrize("env,region", [("dev", "us-east-1"), ("prod", "us-west-2")])
+def test_network_must_match_environment_and_region(company, make_request, env, region):
+    company["guardrails"]["allowed_regions"] = ["us-east-1", "us-west-2"]
+    company["networks"] = [dict(NETWORK)]
+    request = make_request(envs=[env], region=region, network="shared-prod")
+    with pytest.raises(SpecError, match="network"):
+        expand_request(company, request)
+
+
+@pytest.mark.parametrize("expires,allowed", [("2999-01-01", True), ("2000-01-01", False)])
+def test_region_exception_applies_until_it_expires(company, make_request, expires, allowed):
+    company["exceptions"] = [{"guardrail": "allowed_regions", "value": ["eu-west-1"],
+                              "boundaries": ["acme-orders-dev"], "reason": "trial",
+                              "expires": expires}]
+    request = make_request(envs=["dev"], region="eu-west-1")
+    if allowed:
+        assert [b.region for b in expand_request(company, request)] == ["eu-west-1"]
+    else:
+        with pytest.raises(SpecError, match="eu-west-1"):
+            expand_request(company, request)
+
+
+def test_state_bucket_names():
+    assert state_bucket_name("gcp", "acme-orders-dev") == "acme-orders-dev-tfstate"
+    assert state_bucket_name("aws", "acme-orders-dev") == "acme-orders-dev-tfstate"
+    azure = state_bucket_name("azure", "acme-a-very-long-application-dev")
+    assert len(azure) <= 24 and azure.isalnum() and azure.islower()
+    assert azure != state_bucket_name("azure", "acme-a-very-long-application-prod")
+
+
+def test_azure_name_is_prefix_and_hash():
+    digest = hashlib.sha256(b"acme-orders-dev").hexdigest()[:6]
+    assert state_bucket_name("azure", "acme-orders-dev") == "acmeordersdev" + digest
+
+
+def test_required_tags_are_filled(company, request_doc):
+    b = expand_request(company, request_doc)[0]
+    assert boundary_tags(company, b) == {"app": "orders", "owner": "team-orders",
+                                         "environment": "dev", "cost_center": "1234"}
+
+
+def test_company_tags_added_but_cannot_replace_request_values(company, request_doc):
+    company["tags"] = {"managed_by": "cloud-factory", "owner": "someone-else"}
+    b = expand_request(company, request_doc)[0]
+    tags = boundary_tags(company, b)
+    assert tags["managed_by"] == "cloud-factory"
+    assert tags["owner"] == "team-orders"
+
+
+def test_required_tag_without_value_rejected(company, request_doc):
+    b = expand_request(company, request_doc)[0]
+    company["guardrails"]["required_tags"] = ["app", "team", "tier"]
+    company["tags"] = {"tier": " "}
+    found = problems(boundary_tags, company, b)
+    assert len(found) == 2
+    assert "team" in found[0] and "tier" in found[1]
+
+
+def test_missing_tag_reported_with_the_requests(company, make_request):
+    company["guardrails"]["required_tags"] = ["team"]
+    found = problems(check_requests, company, {"one.yaml": make_request(envs=["dev"])})
+    assert len(found) == 1
+    assert found[0].startswith("one.yaml: ") and "team" in found[0]

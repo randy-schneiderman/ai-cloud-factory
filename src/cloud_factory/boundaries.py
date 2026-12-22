@@ -1,0 +1,193 @@
+"""Requests to boundaries, and the names a boundary's ID gives."""
+import copy
+import hashlib
+import re
+from dataclasses import dataclass
+from datetime import date
+
+from .company import guardrails_for
+from .errors import SpecError
+from .schemas import validate
+
+_ID_LIMITS = {"azure": 64, "aws": 50, "gcp": 30}
+_GCP_ID_MINIMUM = 6
+_PLACEHOLDERS = ("org", "app", "env")
+
+
+@dataclass(frozen=True)
+class Boundary:
+    """One environment of one app: an account, subscription or project."""
+
+    id: str
+    cloud: str
+    app: str
+    env: str
+    region: str
+    place: str
+    cost_center: str
+    owner_group: str
+    team_repo: str
+    network: dict | None
+
+
+def _pattern_problems(pattern):
+    """Problems that would spoil every ID the naming pattern makes."""
+    problems = [f"naming.boundary: {{{name}}} is not a placeholder; "
+                "use only {org}, {app} and {env}"
+                for name in re.findall(r"\{([^{}]*)\}", pattern) if name not in _PLACEHOLDERS]
+    literal = re.sub(r"\{[^{}]*\}", "", pattern)
+    if not re.fullmatch(r"[a-z0-9-]*", literal):
+        problems.append(f"naming.boundary: {pattern} makes boundary IDs with characters other "
+                        "than lower-case letters, digits and hyphens")
+    return problems
+
+
+def _boundary_id(company, app, env):
+    values = {"org": company["company"], "app": app, "env": env}
+    return re.sub(r"\{(org|app|env)\}", lambda match: values[match[1]],
+                  company["naming"]["boundary"])
+
+
+def _id_problems(cloud, boundary_id):
+    problems = []
+    limit = _ID_LIMITS[cloud]
+    if len(boundary_id) > limit:
+        problems.append(f"boundary ID {boundary_id} is {len(boundary_id)} characters; "
+                        f"{cloud} allows at most {limit}")
+    if cloud != "gcp":
+        return problems
+    if len(boundary_id) < _GCP_ID_MINIMUM:
+        problems.append(f"boundary ID {boundary_id} is too short; "
+                        f"gcp needs at least {_GCP_ID_MINIMUM} characters")
+    if not re.match(r"[a-z]", boundary_id):
+        problems.append(f"boundary ID {boundary_id} must start with a letter on gcp")
+    if boundary_id.endswith("-"):
+        problems.append(f"boundary ID {boundary_id} cannot end in a hyphen on gcp")
+    return problems
+
+
+def _tags(company, app, owner_group, env, cost_center):
+    """The company's tags, overlaid with what the request says."""
+    return {**company["tags"], "app": app, "owner": owner_group, "environment": env,
+            "cost_center": cost_center}
+
+
+def _tag_problems(required, tags, boundary_id):
+    return [f"tags.{name}: is required but has no value for {boundary_id}; "
+            "add it to tags in the company spec"
+            for name in required if not tags.get(name, "").strip()]
+
+
+def _network_problems(path, name, network, env, region):
+    if network is None:
+        return [f"{path}: {name} is not one of the company's networks"]
+    problems = []
+    if network["env"] != env:
+        problems.append(f"{path}: network {name} is for {network['env']}, not {env}")
+    if network["region"] != region:
+        problems.append(f"{path}: network {name} is in {network['region']}, not {region}")
+    return problems
+
+
+def _expand(company, request, check_ids):
+    """The boundaries of a schema-valid request, and everything wrong with them.
+
+    `check_ids` is off when the naming pattern itself is wrong, which is reported once.
+    """
+    networks = {network["name"]: network for network in company["networks"]}
+    boundaries, problems = [], []
+    for env, settings in request["environments"].items():
+        path = f"environments.{env}"
+        boundary_id = _boundary_id(company, request["app"], env)
+        guardrails = guardrails_for(company, boundary_id, date.today())
+        if check_ids:
+            problems += [f"{path}: {line}"
+                         for line in _id_problems(company["cloud"], boundary_id)]
+
+        region = settings.get("region", request["region"])
+        if region not in guardrails["allowed_regions"]:
+            where = f"{path}.region" if "region" in settings else "region"
+            problems.append(f"{where}: {region} is not an allowed region")
+        if settings["place"] not in company["hierarchy"]:
+            problems.append(f"{path}.place: {settings['place']} is not in hierarchy")
+        network = None
+        if "network" in settings:
+            network = networks.get(settings["network"])
+            problems += _network_problems(f"{path}.network", settings["network"], network,
+                                          env, region)
+
+        tags = _tags(company, request["app"], request["owner_group"], env,
+                     request["cost_center"])
+        problems += _tag_problems(guardrails["required_tags"], tags, boundary_id)
+        boundaries.append(Boundary(
+            id=boundary_id, cloud=company["cloud"], app=request["app"], env=env,
+            region=region, place=settings["place"], cost_center=request["cost_center"],
+            owner_group=request["owner_group"], team_repo=request["team_repo"],
+            network=copy.deepcopy(network)))
+    # A top-level region is shared, so say what is wrong with it only once.
+    return boundaries, list(dict.fromkeys(problems))
+
+
+def _clash_problems(sources):
+    """`sources` maps each boundary ID to the (file, environment) pairs that make it."""
+    problems = []
+    for boundary_id, found in sources.items():
+        if len(found) > 1:
+            where = " and ".join(f"{file}environments.{env}" for file, env in found)
+            problems.append(f"{boundary_id}: is the boundary ID of {where}; "
+                            "each boundary needs its own")
+    return problems
+
+
+def _check(company, requests):
+    """`requests` pairs each request with the text that goes in front of its problems."""
+    pattern_problems = _pattern_problems(company["naming"]["boundary"])
+    boundaries, problems, sources = [], list(pattern_problems), {}
+    for prefix, request in requests:
+        try:
+            validate(request, "request")
+        except SpecError as error:
+            problems += [prefix + line for line in error.problems]
+            continue
+        expanded, found = _expand(company, request, check_ids=not pattern_problems)
+        problems += [prefix + line for line in found]
+        boundaries += expanded
+        if not pattern_problems:
+            for b in expanded:
+                sources.setdefault(b.id, []).append((prefix, b.env))
+    problems += _clash_problems(sources)
+    if problems:
+        raise SpecError(problems)
+    return boundaries
+
+
+def expand_request(company: dict, request: dict) -> list[Boundary]:
+    """One boundary per environment of the request. `company` is the effective settings.
+
+    Region and tag rules are those in force today, exceptions included.
+    """
+    return _check(company, [("", request)])
+
+
+def check_requests(company: dict, requests: dict[str, dict]) -> list[Boundary]:
+    """Expand every request, keyed by file name, and check that no two share an ID."""
+    return _check(company, [(f"{name}: ", requests[name]) for name in sorted(requests)])
+
+
+def state_bucket_name(cloud: str, boundary_id: str) -> str:
+    """The bucket, or on azure the storage account, holding the boundary's Terraform state."""
+    if cloud != "azure":
+        return f"{boundary_id}-tfstate"
+    # Storage accounts allow 24 letters and digits; the hash keeps cut names apart.
+    digest = hashlib.sha256(boundary_id.encode()).hexdigest()[:6]
+    return boundary_id.replace("-", "")[:18] + digest
+
+
+def boundary_tags(company: dict, b: Boundary) -> dict[str, str]:
+    """The tags every resource in the boundary carries. Raises SpecError if one is missing."""
+    tags = _tags(company, b.app, b.owner_group, b.env, b.cost_center)
+    required = guardrails_for(company, b.id, date.today())["required_tags"]
+    problems = _tag_problems(required, tags, b.id)
+    if problems:
+        raise SpecError(problems)
+    return tags
