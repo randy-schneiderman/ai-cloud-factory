@@ -1,0 +1,13 @@
+{
+  "Organization": {
+    "Id": "o-exampleorg1",
+    "Arn": "arn:aws:organizations::111122223333:organization/o-exampleorg1",
+    "FeatureSet": "ALL",
+    "MasterAccountArn": "arn:aws:organizations::111122223333:account/o-exampleorg1/111122223333",
+    "MasterAccountId": "111122223333",
+    "MasterAccountEmail": "aws@example.com",
+    "AvailablePolicyTypes": [
+      {"Type": "SERVICE_CONTROL_POLICY", "Status": "ENABLED"}
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "Policies": [
+    {
+      "Id": "p-FullAWSAccess",
+      "Arn": "arn:aws:organizations::aws:policy/service_control_policy/p-FullAWSAccess",
+      "Name": "FullAWSAccess",
+      "Description": "Allows access to every operation",
+      "Type": "SERVICE_CONTROL_POLICY",
+      "AwsManaged": true
+    },
+    {
+      "Id": "p-examplepol1",
+      "Arn": "arn:aws:organizations::111122223333:policy/o-exampleorg1/service_control_policy/p-examplepol1",
+      "Name": "deny-other-regions",
+      "Description": "Example",
+      "Type": "SERVICE_CONTROL_POLICY",
+      "AwsManaged": false
+    }
+  ]
+}

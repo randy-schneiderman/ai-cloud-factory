@@ -1,0 +1,10 @@
+{
+  "Roots": [
+    {
+      "Id": "r-ab12",
+      "Arn": "arn:aws:organizations::111122223333:root/o-exampleorg1/r-ab12",
+      "Name": "Root",
+      "PolicyTypes": []
+    }
+  ]
+}
