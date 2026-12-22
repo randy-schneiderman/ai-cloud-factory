@@ -30,6 +30,13 @@ class Boundary:
     network: dict | None
 
 
+def network_of(boundary: Boundary) -> dict | None:
+    """What modules and teams are told about the boundary's network."""
+    if boundary.network is None:
+        return None
+    return {"id": boundary.network["id"], "subnets": boundary.network["subnets"]}
+
+
 def _pattern_problems(pattern):
     """Problems that would spoil every ID the naming pattern makes."""
     problems = [f"naming.boundary: {{{name}}} is not a placeholder; "

@@ -204,6 +204,12 @@ def effective_company(overrides: dict) -> dict:
     return company
 
 
+def unexpired_exceptions(company: dict, today: date) -> list[dict]:
+    """The exceptions still in force, in the company's order. The expiry day still counts."""
+    return [exception for exception in company.get("exceptions", [])
+            if today <= date.fromisoformat(exception["expires"])]
+
+
 def guardrails_for(company: dict, boundary_id: str, today: date) -> dict:
     """The guardrails of one boundary, with its unexpired exceptions applied.
 
@@ -211,8 +217,7 @@ def guardrails_for(company: dict, boundary_id: str, today: date) -> dict:
     guardrail, the one listed later wins.
     """
     guardrails = copy.deepcopy(company["guardrails"])
-    for exception in company.get("exceptions", []):
-        if (boundary_id in exception["boundaries"]
-                and today <= date.fromisoformat(exception["expires"])):
+    for exception in unexpired_exceptions(company, today):
+        if boundary_id in exception["boundaries"]:
             guardrails[exception["guardrail"]] = copy.deepcopy(exception["value"])
     return guardrails

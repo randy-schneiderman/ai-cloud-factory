@@ -4,7 +4,7 @@ import re
 from datetime import date
 from fnmatch import fnmatchcase
 
-from .boundaries import Boundary, boundary_tags
+from .boundaries import Boundary, boundary_tags, network_of
 from .catalog import CatalogItem
 from .company import _FACTORY_ITEMS, guardrails_for
 from .errors import SpecError
@@ -80,9 +80,6 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
     if problems:
         raise SpecError(problems)
     guardrails = guardrails_for(company, boundary.id, today)
-    network = None
-    if boundary.network is not None:
-        network = {"id": boundary.network["id"], "subnets": boundary.network["subnets"]}
     handoff = copy.deepcopy({
         "schema": "handoff/v1",
         "boundary": {"cloud": boundary.cloud, "id": boundary.id,
@@ -94,7 +91,7 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
                        for name, value in guardrails.items()},
         "naming": {"pattern": _naming_pattern(company, boundary)},
         "tags": boundary_tags(company, boundary, today=today),
-        "network": network,
+        "network": network_of(boundary),
         "permissions": {"may_combine_solutions": _may_combine(company, boundary)},
         "catalog": _offered(boundary, approved),
         "platform_team": company["platform_team"],

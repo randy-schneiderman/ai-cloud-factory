@@ -6,11 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from cloud_factory.apps import Use, check_app
 from cloud_factory.boundaries import expand_request
 from cloud_factory.catalog import CatalogItem
 from cloud_factory.company import effective_company
 from cloud_factory.documents import dump_yaml, load_yaml
 from cloud_factory.handoff import build_handoff
+from cloud_factory.render import render_account, render_app, render_boundary, render_foundation
 
 SAMPLES = Path(__file__).parent / "samples"
 # The day the handoff fixtures are built on.
@@ -158,13 +160,13 @@ def catalog_repo(tmp_path):
     return CatalogRepo(tmp_path / "catalog")
 
 
-def _catalog_item(name, tier, settings, **fields):
-    """An approved AWS item. `settings` are the properties of its settings schema."""
+def _catalog_item(name, tier, settings, cloud="aws", **fields):
+    """An approved item. `settings` are the properties of its settings schema."""
     values = {"version": "1.0.0", "fits": f"A {name}", "needs_network": False, "uses": (),
               "outputs": (), "locked": {}}
     values.update(fields)
     return CatalogItem(
-        item=f"aws/{name}", tier=tier, path=f"aws/{tier}s/{name}",
+        item=f"{cloud}/{name}", tier=tier, path=f"{cloud}/{tier}s/{name}",
         source_url="https://example.com/catalog.git",
         settings={"type": "object", "additionalProperties": False, "properties": settings},
         **values)
@@ -227,3 +229,94 @@ def build(company, make_request, approved):
 @pytest.fixture
 def handoff(build):
     return build()
+
+
+@pytest.fixture
+def boundaries(company, make_request):
+    """acme-orders-dev and acme-orders-prod on AWS."""
+    return expand_request(company, make_request(), today=TODAY)
+
+
+# The ID the cloud gives the boundary, and the handoff's state for its apps.
+_RENDER = {
+    "aws": {"cloud_id": "111122223333",
+            "admin_role": "arn:aws:iam::111122223333:role/FactoryAdmin",
+            "state": {"region": "us-east-1"}},
+    "azure": {"cloud_id": "sub-1", "admin_role": None,
+              "state": {"storage_account": "acmeordersdevstate", "resource_group": "acme-state"}},
+    "gcp": {"cloud_id": "acme-orders-dev", "admin_role": None, "state": {}},
+}
+
+
+@pytest.fixture
+def render_kind(make_company, make_request):
+    """The root `name` (foundation, account or boundary) for acme-orders-dev on `cloud`."""
+    def render(cloud: str, name: str) -> dict:
+        company = make_company(cloud)
+        region = _PER_CLOUD[cloud]["region"]
+        boundary = expand_request(company, make_request(envs=("dev",), region=region),
+                                  today=TODAY)[0]
+        approved = {item.item: item for item in (
+            _catalog_item(kind, "solution", {}, cloud=cloud)
+            for kind in ("foundation", "account", "boundary"))}
+        if name == "foundation":
+            return render_foundation(company, approved, TODAY)
+        if name == "account":
+            return render_account(company, boundary, {boundary.place: "place-1"}, approved,
+                                  TODAY)
+        account = {key: _RENDER[cloud][key] for key in ("cloud_id", "admin_role")}
+        return render_boundary(company, boundary, account, approved, TODAY)
+    return render
+
+
+@pytest.fixture
+def render_cloud(make_company, make_request):
+    """The app root of one API in acme-orders-dev on `cloud`."""
+    def render(cloud: str) -> dict:
+        company = make_company(cloud)
+        region = _PER_CLOUD[cloud]["region"]
+        boundary = expand_request(company, make_request(envs=("dev",), region=region),
+                                  today=TODAY)[0]
+        item = _catalog_item("api-postgres", "solution", {}, cloud=cloud)
+        outputs = {
+            "state": {"bucket": "tfstate", "prefix": "apps/", **_RENDER[cloud]["state"]},
+            "deploy_identity": {"deploy_as": "deployer", "auth": "oidc"},
+            "enforced_by": dict.fromkeys(company["guardrails"], "cloud"),
+        }
+        handoff = build_handoff(company, boundary, {"cloud_id": _RENDER[cloud]["cloud_id"]},
+                                outputs, {item.item: item}, TODAY)
+        return render_app(handoff, [Use("api_postgres", item, {})])
+    return render
+
+
+@pytest.fixture
+def all_rendered(render_kind, render_cloud):
+    """Every kind of root on every cloud."""
+    return ([render_kind(cloud, name) for cloud in _RENDER
+             for name in ("foundation", "account", "boundary")]
+            + [render_cloud(cloud) for cloud in _RENDER])
+
+
+@pytest.fixture
+def render_with(handoff, approved):
+    """The app root of one `api_postgres` use with the given settings, taken as they are."""
+    def render(**settings) -> dict:
+        return render_app(handoff, [Use("api_postgres", approved["aws/api-postgres"], settings)])
+    return render
+
+
+@pytest.fixture
+def app_tf(render_with):
+    return render_with(size="small")
+
+
+@pytest.fixture
+def trusted_tf(build, approved):
+    """A trusted team's app: a worker that takes the API's database host."""
+    handoff = build(trusted=[{"group": "team-orders", "boundaries": ["*"]}])
+    app = {"schema": "app/v1", "boundary": "./handoff.dev.yaml", "use": [
+        {"solution": "aws/vm-backup", "name": "worker", "no_blueprint_fits": "no worker",
+         "settings": {"database_host": {"from": "api.database_host"}}},
+        {"solution": "aws/api-postgres", "name": "api", "no_blueprint_fits": "no database"},
+    ]}
+    return render_app(handoff, check_app(app, copy.deepcopy(handoff), handoff, approved))
