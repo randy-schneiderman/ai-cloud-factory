@@ -95,6 +95,17 @@ export PYTHONPATH=../cloud-factory/src
 
 ### 1. Describe the company
 
+For an organization that already has something in it, `detect` reads it and prints suggested
+answers, with its findings and the steps to do by hand as comments above them:
+
+```sh
+python3 -m cloud_factory.cli detect aws > detected.new.yaml && mv detected.new.yaml detected.yaml   # or azure, gcp
+```
+
+It uses that cloud's command line (`aws`, `az` or `gcloud`), which must be installed and signed
+in, and runs only the reading commands listed for the cloud. It changes nothing. A cloud that has
+no detector yet is reported as not supported. Confirm every suggestion before using it.
+
 A coding agent asks the questions in [the interview guide](interview/README.md) and writes the
 answers to `answers.yaml`. A short one, with made-up values:
 

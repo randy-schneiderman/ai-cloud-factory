@@ -21,7 +21,18 @@ into a spec that holds only what differs from the factory's defaults.
 
 ## Before the questions
 
-Check with read-only access, and tell the person what is missing:
+Run `detect` first, from the factory's folder, with the cloud's command line signed in:
+
+```sh
+PYTHONPATH=src python3 -m cloud_factory.cli detect aws   # or azure, gcp
+```
+
+It only reads. Show the person its findings and the steps it says to do by hand. It prints an
+answers file, and its answers are suggestions: confirm each one with the person, and keep only
+those they agree with. It may not suggest every answer, so still go through all the questions. If
+it says it does not support the cloud yet, go on without it.
+
+Then check with read-only access, and tell the person what is missing:
 
 - The tenant or organization exists.
 - They have rights over billing.

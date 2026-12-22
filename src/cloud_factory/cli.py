@@ -19,12 +19,13 @@ from .apps import check_app
 from .boundaries import check_requests
 from .catalog import approved_items, check_catalog
 from .company import effective_company
+from .detect import detect, runner
 from .documents import dump_yaml, load_yaml, read_text
 from .errors import SpecError
 from .handoff import build_handoff
 from .interview import company_from_answers, summary
 from .render import render_account, render_app, render_boundary, render_foundation, to_tf_json
-from .schemas import validate
+from .schemas import CLOUDS, validate
 
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
@@ -193,6 +194,17 @@ def _run_interview(args):
         lambda: None if args.existing is None else load_yaml(args.existing))
     spec = company_from_answers(questions, answers, existing)
     return summary(spec) if args.summary else dump_yaml(spec)
+
+
+def _run_detect(args):
+    found = detect(args.cloud, runner(args.cloud))
+    comments = [f"Suggested by `detect {args.cloud}`. Confirm each answer before using it."]
+    for title, lines in (("Findings", found.findings), ("To do by hand", found.by_hand)):
+        if lines:
+            # What a cloud calls something must not end its comment line.
+            comments += [f"{title}:", *(f"- {_visible(line)}" for line in lines)]
+    answers = {"cloud": args.cloud, "starting_point": found.starting_point, **found.answers}
+    return "".join(f"# {line}\n" for line in comments) + dump_yaml(answers)
 
 
 def _each_file_once(paths):
@@ -387,6 +399,9 @@ def _parser():
     added.add_argument("--questions", metavar="PATH", help="other questions to ask")
     added.add_argument("--summary", action="store_true",
                        help="show what the spec changes, for its reviewers, instead of the spec")
+    added = command("detect", _run_detect,
+                    "read what a cloud already has and suggest answers; changes nothing")
+    added.add_argument("cloud", choices=CLOUDS)
     added = command("requests", _run_requests, "check all requests together")
     added.add_argument("spec")
     added.add_argument("requests", nargs="+", metavar="request")
