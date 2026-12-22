@@ -25,13 +25,14 @@ _LABEL_VALUE = re.compile(r"[a-z0-9_-]{0,63}")
 _STATE_NEEDS = {"aws": "region", "azure": "storage_account"}
 # The addresses of a catalog that Terraform and git both read as one plain repository, also once
 # `git::` is put in front and `//<folder>?ref=<tag>` behind. An https address has no user name,
-# because that is where a token would go.
+# because that is where a token would go. Terraform reads the short form only for the user git and
+# with a folder in the path.
 _HOST = r"[A-Za-z0-9][A-Za-z0-9.-]*"
 _USER = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _FOLDER = r"(?:[A-Za-z0-9._~+@-]|%[0-9A-Fa-f]{2})+"
 _SOURCE_URL = re.compile(
     rf"(https://|ssh://({_USER}@)?){_HOST}(:[0-9]+)?(/{_FOLDER})+"
-    rf"|{_USER}@{_HOST}:{_FOLDER}(/{_FOLDER})+")
+    rf"|git@{_HOST}:{_FOLDER}(/{_FOLDER})+")
 _LABEL_ADVICE = "use only lower-case letters, digits, hyphens and underscores, at most 63"
 
 

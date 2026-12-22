@@ -375,7 +375,8 @@ def test_a_broken_section_gives_no_follow_on_messages(company_doc, key, value):
 @pytest.mark.parametrize("url", [
     "https://github.com/acme/catalog.git", "https://git.acme.example:8443/a/b",
     "https://dev.azure.com/acme/My%20Project/_git/catalog", "https://git.acme.example/~me/c.git",
-    "ssh://git@github.com/acme/catalog.git", "ssh://git@git.acme.example:2222/acme/catalog.git",
+    "ssh://git@github.com/acme/catalog.git", "ssh://me.x@github.com/acme/catalog.git",
+    "ssh://git@git.acme.example:2222/acme/catalog.git",
     "git@github.com:acme/catalog.git"])
 def test_catalog_addresses_that_can_be_pinned(url, company_doc):
     company_doc["catalog"]["sources"][0]["url"] = url
@@ -394,7 +395,8 @@ def test_catalog_addresses_that_can_be_pinned(url, company_doc):
     "https://github.com/acme/${s3cret}.git", "ssh://-oProxyCommand=x/acme/c.git",
     "-u@github.com:acme/c.git", "git@github.com:acme//c.git", "git@github.com:/acme/c.git",
     "git@github.com:acme/c.git?ref=x", "github.com/acme/c.git", "../catalog",
-    "git@github.com:c.git", "https://github.com/acme/%zz.git", "file:///srv/catalog",
+    "git@github.com:c.git", "me@github.com:acme/c.git",
+    "https://github.com/acme/%zz.git", "file:///srv/catalog",
     "http://github.com/acme/c.git"])
 def test_catalog_addresses_that_cannot(url, company_doc):
     company_doc["catalog"]["sources"][0]["url"] = url
