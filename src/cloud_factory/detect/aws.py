@@ -9,6 +9,8 @@ READ_ONLY = (
     ("aws", "organizations", "list-organizational-units-for-parent"),
     ("aws", "organizations", "list-accounts"),
     ("aws", "organizations", "list-policies"),
+    # AWS documents that this "also creates an ARN for existing accounts that do not yet have a
+    # landing zone ARN". It changes no setting.
     ("aws", "controltower", "list-landing-zones"),
     ("aws", "sso-admin", "list-instances"),
 )
@@ -30,17 +32,28 @@ def _read(run, *command):
     return run(["aws", *command, "--output", "json"])
 
 
+def _timed_out(problem):
+    # The runner's own limit, or the AWS CLI's.
+    return "took more than" in problem or "timeout on endpoint URL" in problem
+
+
 def _by_region(run, *command, key, first_only=False):
-    """The regions where `command` lists something, and the error of each that was not read."""
-    seen, unread = [], {}
+    """What `command` lists in each region that lists something, and the error of each region that
+    was not read."""
+    seen, unread, timeouts = {}, {}, 0
     for region in REGIONS:
+        if timeouts == 2:  # asking on could take half an hour
+            unread[region] = "not asked, after two timeouts in a row"
+            continue
         try:
             listed = _read(run, *command, "--region", region)[key]
         except SpecError as error:
             unread[region] = error.problems[0]
+            timeouts = timeouts + 1 if _timed_out(unread[region]) else 0
             continue
+        timeouts = 0
         if listed:
-            seen.append(region)
+            seen[region] = listed
             if first_only:
                 break
     return seen, unread
@@ -55,7 +68,9 @@ def _no_organization(account):
     return Detection(
         "new", {},
         [f"Account {account} is not in an organization. An organization created from it makes it "
-         "the management account, which is then org.billing_id."],
+         "the management account, which is then org.billing_id.",
+         "If the company already has an organization, sign in to its management account and run "
+         "detect again."],
         ["Create an organization with all features in the account that will manage it",
          *(f"Enable the {kind} policy type on the organization root" for kind in POLICY_TYPES),
          _IDENTITY_CENTER,
@@ -94,13 +109,15 @@ def facts(run: Run) -> Detection:
     units = _read(run, "organizations", "list-organizational-units-for-parent",
                   "--parent-id", root)["OrganizationalUnits"]
     accounts = _read(run, "organizations", "list-accounts")["Accounts"]
-    starting_point = "existing" if units or len(accounts) > 1 else "new"
-
     policies = []
     if all_features and "SERVICE_CONTROL_POLICY" in enabled:
         listed = _read(run, "organizations", "list-policies",
                        "--filter", "SERVICE_CONTROL_POLICY")["Policies"]
         policies = [policy["Name"] for policy in listed if not policy["AwsManaged"]]
+    else:
+        findings.append("Service control policies were not listed, because the organization does "
+                        "not have them enabled, so Control Tower's policy names could not be "
+                        "checked.")
     if policies:
         findings.append(f"The organization has its own service control policies: "
                         f"{', '.join(policies)}. Check that they do not block the factory.")
@@ -109,15 +126,19 @@ def facts(run: Run) -> Detection:
                                      key="landingZones", first_only=True)
     # Control Tower names its own policies so, which shows it also where no region did.
     governed = bool(zones) or any(name.startswith("aws-guardrails-") for name in policies)
+    starting_point = "existing" if units or len(accounts) > 1 or governed else "new"
+    if policies and starting_point == "new":
+        findings.append("The organization is not empty: it has policies of its own, although it "
+                        "has no OU and only one account.")
     if governed:
-        where = f"its landing zone is in {zones[0]}" if zones else "seen from its policies"
+        where = f"its landing zone is in {next(iter(zones))}" if zones else "seen from its policies"
         findings.append(
             f"AWS Control Tower is set up ({where}). The factory builds only in a branch that "
             "Control Tower does not govern. Detect cannot tell which OUs it governs, so it "
             "suggests no org.parent_id. If there is no ungoverned branch and you cannot make "
             "one, stop: the factory cannot build in this organization.")
         by_hand.append("Choose or create an OU that is not registered with Control Tower, and "
-                       "give it as org.parent_id")
+                       "not below an OU that is, and give it as org.parent_id")
     else:
         read = [region for region in REGIONS if region not in zones_unread]
         seen = (f"No Control Tower landing zone was seen in {', '.join(read)}. It may be set up "
@@ -135,7 +156,18 @@ def facts(run: Run) -> Detection:
             by_hand.append("Create an OU for the factory to build under, and give it as "
                            "org.parent_id")
 
-    homes, unread = _by_region(run, "sso-admin", "list-instances", key="Instances")
+    listed, unread = _by_region(run, "sso-admin", "list-instances", key="Instances")
+    homes = []
+    for region, instances in listed.items():
+        for instance in instances:
+            owner, status = instance.get("OwnerAccountId"), instance.get("Status")
+            if owner == management and status == "ACTIVE":
+                homes.append(region)
+            else:
+                findings.append(
+                    f"IAM Identity Center instance {instance.get('InstanceArn')} in {region} "
+                    f"does not count: its status is {status} and account {owner} owns it.")
+    homes = list(dict.fromkeys(homes))
     if len(homes) == 1 and not unread:
         answers["state_region"] = homes[0]
         findings.append(f"IAM Identity Center is on in {homes[0]}, so the factory's state bucket "

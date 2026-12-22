@@ -102,11 +102,13 @@ def test_existing_without_an_ou_needs_one_made():
 ])
 def test_control_tower_is_reported(run):
     found = aws.facts(run)
+    assert found.starting_point == "existing"
     said = text(found.findings)
     assert "Control Tower" in said
     assert "does not govern" in said and "stop" in said
     assert "parent_id" not in found.answers
-    assert "not registered with Control Tower" in text(found.by_hand)
+    assert ("not registered with Control Tower, and not below an OU that is"
+            in text(found.by_hand))
 
 
 def test_control_tower_that_was_not_seen_is_not_ruled_out():
@@ -239,3 +241,82 @@ def test_control_tower_that_cannot_be_read_at_all():
     assert "Whether Control Tower is set up was not seen" in said
     assert "No Control Tower landing zone was seen" not in said
     assert "does not govern" in said
+
+
+@pytest.mark.parametrize("run", [
+    fake(at={(CONTROL_TOWER, "eu-west-1"): "landing-zones"}),
+    fake(list_policies="policies-control-tower"),
+])
+def test_control_tower_in_an_otherwise_empty_organization_is_existing(run):
+    found = aws.facts(run)
+    assert found.starting_point == "existing"
+    assert "org.parent_id" in text(found.by_hand)
+
+
+def test_no_organization_says_to_look_for_one_the_company_has():
+    said = text(aws.facts(fake(describe_organization=NOT_IN_USE)).findings)
+    assert "already has an organization" in said and "management account" in said
+    assert "run detect again" in said
+
+
+def test_own_policies_in_a_new_organization_mean_it_is_not_empty():
+    found = aws.facts(fake(list_policies="policies-own"))
+    assert found.starting_point == "new"
+    assert "not empty" in text(found.findings)
+    existing = aws.facts(fake(list_policies="policies-own", list_accounts="accounts-two"))
+    assert "not empty" not in text(existing.findings)
+
+
+@pytest.mark.parametrize("changes", [
+    {"list_roots": "roots-no-policy-types"},
+    {"describe_organization": {"Organization": {"MasterAccountId": "111122223333",
+                                                "FeatureSet": "CONSOLIDATED_BILLING"}}},
+])
+def test_policies_that_were_not_listed_are_said_to_be(changes):
+    said = text(aws.facts(fake(**changes)).findings)
+    assert "Service control policies were not listed" in said
+    assert "Control Tower's policy names could not be checked" in said
+
+
+def test_listed_policies_are_not_said_to_be_skipped():
+    assert "were not listed" not in text(aws.facts(fake()).findings)
+
+
+@pytest.mark.parametrize("change", [{"Status": "CREATE_IN_PROGRESS"},
+                                    {"OwnerAccountId": "444455556666"}])
+def test_an_instance_that_does_not_count_is_reported(change):
+    listed = fake()(["aws", "sso-admin", "list-instances"])  # none
+    listed["Instances"] = [{"InstanceArn": "arn:aws:sso:::instance/ssoins-3333cccc4444dddd",
+                            "OwnerAccountId": "111122223333", "Status": "ACTIVE", **change}]
+    found = aws.facts(fake(at={(IDENTITY_CENTER, "us-east-1"): listed, **home()}))
+    assert found.answers["state_region"] == "eu-west-1"
+    said = text(found.findings)
+    assert "ssoins-3333cccc4444dddd" in said and "us-east-1" in said
+    assert next(iter(change.values())) in said
+    alone = aws.facts(fake(at={(IDENTITY_CENTER, "us-east-1"): listed}))
+    assert "state_region" not in alone.answers
+    assert "Turn on IAM Identity Center" in text(alone.by_hand)
+
+
+TIMED_OUT = SpecError(["aws sso-admin list-instances: took more than 60 seconds"])
+
+
+def asked(run, command):
+    return [argv[argv.index("--region") + 1] for argv in run.calls
+            if " ".join(argv[1:3]) == command]
+
+
+@pytest.mark.parametrize("command", [IDENTITY_CENTER, CONTROL_TOWER])
+def test_two_timeouts_in_a_row_end_the_sweep(command):
+    run = fake(at={(command, None): TIMED_OUT})
+    found = aws.facts(run)
+    assert asked(run, command) == list(aws.REGIONS[:2])
+    assert aws.REGIONS[-1] in text(found.findings)  # reported as not read
+    assert "state_region" not in found.answers or command == CONTROL_TOWER
+
+
+def test_timeouts_apart_do_not_end_the_sweep():
+    first, _, third = aws.REGIONS[:3]
+    run = fake(at={(IDENTITY_CENTER, first): TIMED_OUT, (IDENTITY_CENTER, third): TIMED_OUT})
+    aws.facts(run)
+    assert asked(run, IDENTITY_CENTER) == list(aws.REGIONS)
