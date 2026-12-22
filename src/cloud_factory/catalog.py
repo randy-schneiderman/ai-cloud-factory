@@ -244,8 +244,8 @@ def check_catalog(root: Path) -> None:
         found = _item_problems(doc)
         problems += [f"{where}: {problem}"
                      for problem in found + _place_problems(doc, item, folder)]
-        if not found:
-            used.append((where, tier, doc["uses"]))
+        if isinstance(doc.get("uses"), list):
+            used.append((where, tier, [entry for entry in doc["uses"] if isinstance(entry, str)]))
     # Checked last, once every item's tier is known. The version after `@` may differ from the
     # one on disk, because items are released separately.
     for where, tier, uses in used:

@@ -203,3 +203,9 @@ def test_invalid_settings_schema_is_reported_not_crashed_on(broken, catalog_repo
     catalog_repo.write(API, settings=settings(**broken))
     assert any("is not valid JSON Schema" in found
                for found in problems(check_catalog, catalog_repo.path))
+
+
+def test_tier_rule_is_checked_even_when_the_item_has_other_faults(catalog_repo):
+    catalog_repo.write(API, fits="", uses=["aws/absent@1.0.0"])
+    found = "\n".join(problems(check_catalog, catalog_repo.path))
+    assert "fits" in found and "aws/absent" in found
