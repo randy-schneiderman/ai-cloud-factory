@@ -49,7 +49,8 @@ _PER_CLOUD = {
     },
     "aws": {
         "org": {"root_id": "r-ab12", "billing_id": "111122223333",
-                "audit_log_destination": "arn:aws:s3:::acme-audit-logs"},
+                "audit_log_destination": "arn:aws:s3:::acme-audit-logs",
+                "account_email": "aws+{boundary}@acme.com"},
         "groups": {"platform-team": "906790d2-0001", "team-orders": "906790d2-0002"},
         "factory_state": {"bucket": "acme-factory-tfstate", "prefix": "factory/",
                           "region": "us-east-1"},

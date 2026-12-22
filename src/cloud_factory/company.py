@@ -209,6 +209,30 @@ def _log_destination_problems(company):
     return []
 
 
+def _account_email_problems(company):
+    """aws needs an address for each account, made from one pattern."""
+    pattern = _map(company.get("org")).get("account_email")
+    cloud = company.get("cloud")
+    if pattern is None:
+        return ["org.account_email: is required on aws"] if cloud == "aws" else []
+    if cloud in _CLOUDS and cloud != "aws":
+        return ["org.account_email: is only for aws; remove it"]
+    if not isinstance(pattern, str):
+        return []
+    rest = pattern.replace("{boundary}", "")
+    if pattern.count("{boundary}") != 1 or "{" in rest or "}" in rest:
+        return ["org.account_email: must contain {boundary} exactly once and no other "
+                "placeholder, such as aws+{boundary}@acme.com"]
+    return []
+
+
+def account_email(company: dict, boundary_id: str) -> str | None:
+    """The address of one boundary's account. None where the cloud needs none."""
+    if company["cloud"] != "aws":
+        return None
+    return company["org"]["account_email"].replace("{boundary}", boundary_id)
+
+
 def _reference_problems(company):
     """Problems with names that point at something else in the settings."""
     hierarchy = company.get("hierarchy")
@@ -218,6 +242,7 @@ def _reference_problems(company):
     return (_place_problems("iam.extra_access", extra_access, hierarchy)
             + _group_problems(iam)
             + _log_destination_problems(company)
+            + _account_email_problems(company)
             + _place_problems("policies", company.get("policies"), hierarchy)
             + _repeated_name_problems("catalog.sources", catalog.get("sources"))
             + _repeated_name_problems("networks", company.get("networks"))

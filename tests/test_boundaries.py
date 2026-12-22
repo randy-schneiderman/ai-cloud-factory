@@ -321,6 +321,7 @@ def test_gcp_boundary_tags_are_checked_again(make_company, make_request):
     ({"team": "a\n"}, "tags.team"), ({"team": "a" * 64}, "tags.team")])
 def test_gcp_company_tags_must_be_labels(tags, path):
     doc = sample("company")
+    del doc["org"]["account_email"]
     doc.update(cloud="gcp", tags=tags)
     found = problems(effective_company, doc)
     assert [p.split(":")[0] for p in found] == [path]
@@ -328,6 +329,7 @@ def test_gcp_company_tags_must_be_labels(tags, path):
 
 def test_labels_at_the_limit_accepted():
     doc = sample("company")
+    del doc["org"]["account_email"]
     doc.update(cloud="gcp", tags={"a" * 63: "1" * 63, "empty_is_fine-1": ""})
     assert effective_company(doc)
 
@@ -363,3 +365,23 @@ def test_owner_group_is_a_friendly_name(company, request_doc):
     request_doc["owner_group"] = "Team Orders"
     [problem] = problems(expand_request, company, request_doc)
     assert problem.startswith("owner_group: must be a group name")
+
+
+@pytest.mark.parametrize("pattern", ["aws+{boundary}@acme", "aws {boundary}@acme.com",
+                                     "{boundary}", "a@b@{boundary}.com"])
+def test_filled_account_email_must_be_an_address(pattern, company, make_request):
+    company["org"]["account_email"] = pattern
+    [problem] = problems(expand_request, company, make_request(envs=["dev"]))
+    filled = pattern.replace("{boundary}", "acme-orders-dev")
+    assert problem == (f"environments.dev: account email {filled} is not an email address; "
+                       "change org.account_email in the company spec")
+
+
+def test_account_email_at_most_64_characters(company, make_request):
+    request = make_request(envs=["dev"])
+    company["org"]["account_email"] = "a" * 40 + "{boundary}@acme.com"  # 64 once filled
+    assert expand_request(company, request)
+    company["org"]["account_email"] = "a" * 41 + "{boundary}@acme.com"
+    [problem] = problems(expand_request, company, request)
+    assert problem.startswith("environments.dev: account email ")
+    assert "65 characters; at most 64" in problem

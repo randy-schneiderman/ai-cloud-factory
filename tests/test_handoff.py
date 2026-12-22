@@ -264,3 +264,7 @@ def test_account_must_be_the_supplied_subscription(parts):
         f"account.cloud_id: must be {SUBSCRIPTION}, the subscription the request gave"]
     parts["account"]["cloud_id"] = SUBSCRIPTION.upper()
     assert build_handoff(**parts)["boundary"]["cloud_id"] == SUBSCRIPTION.upper()
+
+
+def test_account_email_is_not_in_the_handoff(handoff):
+    assert "@acme.com" not in dump_yaml(handoff)

@@ -8,8 +8,8 @@ they must return. It applies to `azure`, `aws` and `gcp` alike.
 | Item | Inputs | Outputs |
 |---|---|---|
 | `<cloud>/foundation` | `company, starting_point, org, hierarchy, policies, tags` | `place_ids` |
-| `<cloud>/account` | `boundary` (`id, app, env, region, place, place_id, existing_id`), `access, org, guardrails, log_destination, tags, network` | `cloud_id, admin_role, enforced_by` |
-| `<cloud>/boundary` | `boundary` (`id, app, env, region, place, cloud_id`), `deploy_subject, guardrails, tags, network, state_bucket` | `state, deploy_identity` |
+| `<cloud>/account` | `boundary` (`id, app, env, region, place, place_id, existing_id, email`), `access, org, guardrails, log_destination, tags, network` | `cloud_id, admin_role, enforced_by` |
+| `<cloud>/boundary` | `boundary` (`id, app, env, region, place, cloud_id`), `deploy_subject, guardrails, log_destination, tags, network, state_bucket` | `state, deploy_identity` |
 | Any solution or blueprint | `context` (`boundary, naming, tags, network, guardrails`), plus its own settings | what its `item.yaml` lists in `outputs` |
 
 | Item | Its job |
@@ -103,11 +103,11 @@ delete lock on the subscription.
 
 | Input | Type | Meaning | Null | Example |
 |---|---|---|---|---|
-| `boundary` | object of strings | `id`, `app`, `env`, `region`, `place` (path in `hierarchy`), `place_id` (its ID from `place_ids`), `existing_id` ([supplied subscription](#a-supplied-subscription), else `null`) | only `existing_id` | `{id = "acme-orders-dev", app = "orders", env = "dev", region = "us-east-1", place = "workloads/nonprod", place_id = "ou-ab12-22222222", existing_id = null}` |
+| `boundary` | object of strings | `id`, `app`, `env`, `region`, `place` (path in `hierarchy`), `place_id` (its ID from `place_ids`), `existing_id` ([supplied subscription](#a-supplied-subscription), else `null`), `email` (aws: the new account's unique address, from `org.account_email`, at most 64 characters; `null` on azure and gcp) | only `existing_id` and `email` | `{id = "acme-orders-dev", app = "orders", env = "dev", region = "us-east-1", place = "workloads/nonprod", place_id = "ou-ab12-22222222", existing_id = null, email = "aws+acme-orders-dev@acme.com"}` |
 | `access` | list of `{group_id, role}` | who may read the boundary. See [Access](#access) | no | `[{group_id = "906790d2-0000-0000-0000-000000000002", role = "reader"}]` |
 | `org` | object `{root_id, billing_id, parent_id}` | as in `foundation` | no | `{root_id = "r-ab12", billing_id = "111122223333"}` |
 | `guardrails` | object | plain values, this boundary's exceptions already applied. See [Guardrails](#guardrails) | no | `{public_ip = "denied", ...}` |
-| `log_destination` | string | where the boundary's audit logs go: `org.audit_log_destination` | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
+| `log_destination` | string | where the boundary's audit logs go: `org.audit_log_destination`. Used on azure and gcp. See [Audit logs](#audit-logs) | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
 | `tags` | map(string) | company tags plus `app`, `owner`, `environment`, `cost_center` | no | `{app = "orders", owner = "team-orders", ...}` |
 | `network` | object `{id, subnets}` | the network the request named. See [Network](#network) | yes | `{id = "vpc-0abc", subnets = ["subnet-0abc"]}` |
 
@@ -119,8 +119,6 @@ delete lock on the subscription.
 | `admin_role` | string or `null` | aws: full ARN of the role the factory assumes to fill the account. azure and gcp: `null` | `"arn:aws:iam::111122223333:role/FactoryAdmin"` |
 | `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only the pipeline's check does). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline` | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
 
-**Open on aws:** creating an account needs a unique email address, and no input provides one.
-
 ### `boundary`
 
 | Input | Type | Meaning | Null | Example |
@@ -128,6 +126,7 @@ delete lock on the subscription.
 | `boundary` | object of strings | `id`, `app`, `env`, `region`, `place`, `cloud_id` (from `account`) | no | `{id = "acme-orders-dev", ..., cloud_id = "111122223333"}` |
 | `deploy_subject` | string | the one token subject the deploy identity trusts. See [Deploy identity](#deploy-identity) | no | `"repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"` |
 | `guardrails` | object | as in `account` | no | `{public_ip = "denied", ...}` |
+| `log_destination` | string | as in `account`. Used on aws only: azure and gcp declare it and ignore it | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
 | `tags` | map(string) | as in `account` | no | `{app = "orders", ...}` |
 | `network` | object `{id, subnets}` | the boundary's network. `subnets` may be empty | yes | `{id = "vpc-0abc", subnets = ["subnet-0abc"]}` |
 | `state_bucket` | string | name of the team's state bucket (aws, gcp) or storage account (azure) | no | `"acme-orders-dev-tfstate"` |
@@ -205,9 +204,12 @@ No stored keys. The identity accepts a GitHub OIDC token only when all of these 
 - No wildcards and no patterns.
 - aws: `StringEquals` on `sub` and `aud` in the role's trust policy.
 - azure: a standard federated identity credential, not the flexible preview.
-- gcp: `google.subject` holds at most 127 bytes and `deploy_subject` is longer. Map
-  `google.subject` to a short claim such as `assertion.repository_id`, and require
-  `assertion.sub == "<deploy_subject>"` in the provider's `attribute_condition`.
+- gcp: `google.subject` holds at most 127 bytes and `deploy_subject` is longer. So:
+  - `google.subject = assertion.repository_id + ":" + assertion.environment`, which is short and
+    unique for each repository and environment
+  - `attribute_condition`: `assertion.sub == "<deploy_subject>"`
+  - the service account is bound to
+    `principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/subject/<repository_id>:<env>`
 - The numeric IDs in the subject stop someone who re-creates a deleted repository's name from
   getting its access.
 - GitHub sends this `sub` only if the team repository uses the immutable subject format and a
@@ -223,7 +225,7 @@ storage's settings. It can read and write state objects.
 
 | Cloud | Usual mechanism | Author's choice |
 |---|---|---|
-| aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider and the state bucket's configuration; a permissions boundary that every role it creates must carry. The guardrail SCPs are outside its reach | the exact policies |
+| aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider and the state bucket's configuration; a permissions boundary that every role it creates must carry. The guardrail SCPs, which also protect the audit trail, are outside its reach | the exact policies |
 | azure | a custom role or `Contributor` on the subscription, which cannot write role assignments or policy; `Role Based Access Control Administrator` with a condition that bars privileged roles and its own principal; `Storage Blob Data Contributor` on the state container | how to stop `Contributor` changing the identity, its federated credential and the storage account. A read-only lock on their resource group does it, but must be lifted to update them |
 | gcp | named admin roles rather than `roles/owner`; a condition limiting the roles it may grant | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy |
 
@@ -283,16 +285,28 @@ Every role is read-only.
 | `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy | Azure Policy denying public blob access | org policy `storage.publicAccessPrevention` |
 | `identity_keys` | no long-lived identity keys | SCP denying `iam:CreateUser` and `iam:CreateAccessKey` | Azure Policy denying storage shared key access | org policy `iam.disableServiceAccountKeyCreation` |
 | `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes and databases | always on | always on |
-| `audit_logs` | `central`: audit logs go to `log_destination` | **open**, see below | diagnostic setting on the subscription's activity log | project log sink; grant its writer on the destination |
+| `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `account` | project log sink by `account`; grant its writer on the destination |
 | `required_tags` | resources carry these tags | tag policy or SCP where supported, else `pipeline` | Azure Policy requiring tags | `pipeline` |
 
 - `account` attaches each control to the one account, subscription or project.
 - A value of `allowed`, `optional` or `local` applies nothing.
 - aws: no SCP may lock out `admin_role`. Exempt it by ARN.
-- The storage behind `audit_log_destination` is made by the company during first-time setup, next
-  to the factory's state bucket.
-- **Open on aws:** `account` runs from the management account and cannot create a CloudTrail trail
-  inside the new account. How `central` is met there is not yet decided.
+
+### Audit logs
+
+With `central`, `log_destination` is set. The storage behind it is made by the company during
+first-time setup, next to the factory's state bucket.
+
+| Cloud | `account` | `boundary` |
+|---|---|---|
+| aws | attaches an SCP that lets no one but `admin_role` stop, change or delete the trail named `factory-audit` | creates that trail inside the account, delivering to `log_destination` |
+| azure | sets up logging to `log_destination` | ignores the input |
+| gcp | sets up logging to `log_destination` | ignores the input |
+
+- aws: `account` cannot create the trail, because it runs outside the new account.
+- aws: the bucket's policy must let CloudTrail write from the organization's accounts. That is
+  part of first-time setup.
+- With `local`, nothing is set up and `log_destination` is `null`.
 
 ## Formats per cloud
 

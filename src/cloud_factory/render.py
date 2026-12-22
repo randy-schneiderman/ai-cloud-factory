@@ -15,7 +15,7 @@ from .apps import Use
 from .boundaries import (Boundary, account_id_problems, boundary_tags, network_of,
                          state_bucket_name)
 from .catalog import CatalogItem
-from .company import guardrails_for
+from .company import account_email, guardrails_for
 from .errors import SpecError
 
 _REQUIRED_VERSION = ">= 1.11.0"  # S3 native state locking
@@ -157,6 +157,12 @@ def _access(company, boundary):
     return [{"group_id": group_id, "role": role} for group_id, role in unique]
 
 
+def _log_destination(company, guardrails):
+    """Where the boundary's audit logs go, or None if they stay in the boundary."""
+    central = guardrails["audit_logs"] == "central"
+    return company["org"]["audit_log_destination"] if central else None
+
+
 def _deploy_subject(company, boundary):
     """The `sub` of the GitHub token that may deploy to the boundary, in GitHub's immutable
     format with a customized subject of repo, context and job_workflow_ref."""
@@ -204,14 +210,14 @@ def render_account(company: dict, boundary: Boundary, place_ids: dict[str, str],
         raise SpecError(problems)
     tags = boundary_tags(company, boundary, today=today)
     guardrails = guardrails_for(company, boundary.id, today)
-    central = guardrails["audit_logs"] == "central"
     inputs = {
         "boundary": {**_boundary_inputs(boundary), "place_id": place_ids[boundary.place],
-                     "existing_id": boundary.existing_id},
+                     "existing_id": boundary.existing_id,
+                     "email": account_email(company, boundary.id)},
         "access": _access(company, boundary),
         "org": _org(company),
         "guardrails": guardrails,
-        "log_destination": company["org"]["audit_log_destination"] if central else None,
+        "log_destination": _log_destination(company, guardrails),
         "tags": tags,
         "network": network_of(boundary),
     }
@@ -246,10 +252,12 @@ def render_boundary(company: dict, boundary: Boundary, account: dict,
     if problems:
         raise SpecError(problems)
     tags = boundary_tags(company, boundary, today=today)
+    guardrails = guardrails_for(company, boundary.id, today)
     inputs = {
         "boundary": {**_boundary_inputs(boundary), "cloud_id": account["cloud_id"]},
         "deploy_subject": _deploy_subject(company, boundary),
-        "guardrails": guardrails_for(company, boundary.id, today),
+        "guardrails": guardrails,
+        "log_destination": _log_destination(company, guardrails),
         "tags": tags,
         "network": network_of(boundary),
         "state_bucket": state_bucket_name(boundary.cloud, boundary.id),

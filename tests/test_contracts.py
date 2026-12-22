@@ -128,7 +128,9 @@ def test_nested_inputs_match_the_document(cloud, render_kind):
     [row] = [row for row in rows("`account`") if row[0] == "`access`"]
     listed = {name.strip() for name in re.search(r"\{([^}]*)\}", row[1])[1].split(",")}
     assert listed and all(set(grant) == listed for grant in account["access"])
-    org = set(schema("company")["properties"]["org"]["properties"]) - {"audit_log_destination"}
+    # The other two settings of `org` are for the factory, which hands on what each item needs.
+    org = set(schema("company")["properties"]["org"]["properties"]) - {"audit_log_destination",
+                                                                       "account_email"}
     assert braces("`foundation`", "org") == braces("`account`", "org") == org
     assert set(account["org"]) <= org
 

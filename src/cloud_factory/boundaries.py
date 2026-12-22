@@ -5,13 +5,15 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from .company import guardrails_for, label_problems
+from .company import account_email, guardrails_for, label_problems
 from .errors import SpecError
 from .schemas import validate
 
 _ID_LIMITS = {"azure": 64, "aws": 50, "gcp": 30}
 _GCP_ID_MINIMUM = 6
 _PLACEHOLDERS = ("org", "app", "env")
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
+_EMAIL_LIMIT = 64  # the longest address aws takes for an account
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,20 @@ def _id_problems(cloud, boundary_id):
     return problems
 
 
+def _email_problems(company, boundary_id):
+    """The account's address is only whole once the boundary's ID is in it."""
+    email = account_email(company, boundary_id)
+    if email is None:
+        return []
+    problems = []
+    if not _EMAIL.fullmatch(email):
+        problems.append("is not an email address")
+    if len(email) > _EMAIL_LIMIT:
+        problems.append(f"is {len(email)} characters; at most {_EMAIL_LIMIT} are allowed")
+    return [f"account email {email} {problem}; change org.account_email in the company spec"
+            for problem in problems]
+
+
 def _tags(company, app, owner_group, env, cost_center):
     """The company's tags, overlaid with what the request says."""
     return {**company["tags"], "app": app, "owner": owner_group, "environment": env,
@@ -112,7 +128,8 @@ def _expand(company, request, check_ids, today):
         guardrails = guardrails_for(company, boundary_id, today)
         if check_ids:
             problems += [f"{path}: {line}"
-                         for line in _id_problems(company["cloud"], boundary_id)]
+                         for line in _id_problems(company["cloud"], boundary_id)
+                         + _email_problems(company, boundary_id)]
 
         region = settings.get("region", request["region"])
         if region not in guardrails["allowed_regions"]:

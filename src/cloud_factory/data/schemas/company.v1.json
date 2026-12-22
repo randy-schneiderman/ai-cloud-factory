@@ -71,6 +71,10 @@
         "audit_log_destination": {
           "type": "string",
           "minLength": 1
+        },
+        "account_email": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },

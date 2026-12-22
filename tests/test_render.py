@@ -215,7 +215,8 @@ def test_factory_module_inputs(company, boundaries, approved):
                              TODAY)["module"]["account"]
     assert account["boundary"] == {
         "id": "acme-orders-dev", "app": "orders", "env": "dev", "region": "us-east-1",
-        "place": "workloads/nonprod", "place_id": "ou-1", "existing_id": None}
+        "place": "workloads/nonprod", "place_id": "ou-1", "existing_id": None,
+        "email": "aws+acme-orders-dev@acme.com"}
     assert account["network"] == {"id": "vpc-0abc", "subnets": ["subnet-0abc"]}
     boundary = render_boundary(company, boundaries[1], ACCOUNT, approved,
                                TODAY)["module"]["boundary"]
@@ -411,3 +412,25 @@ def test_deploy_subject_is_the_same_on_every_cloud(render_kind):
     assert subjects == {
         "repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:"
         "acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"}
+
+
+@pytest.mark.parametrize("cloud,email", [
+    ("aws", "aws+acme-orders-dev@acme.com"), ("azure", None), ("gcp", None)])
+def test_only_the_account_module_is_told_the_email(cloud, email, render_kind):
+    account = render_kind(cloud, "account")["module"]["account"]
+    assert account["boundary"]["email"] == email
+    assert "account_email" not in account["org"]
+    for name in ("foundation", "boundary"):
+        assert "email" not in json.dumps(render_kind(cloud, name))
+
+
+@pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
+def test_boundary_is_told_where_logs_go(cloud, render_kind, make_company):
+    module = render_kind(cloud, "boundary")["module"]["boundary"]
+    assert module["log_destination"] == make_company(cloud)["org"]["audit_log_destination"]
+
+
+def test_boundary_with_local_logs_gets_no_destination(company, boundaries, approved):
+    company["guardrails"]["audit_logs"] = "local"
+    doc = render_boundary(company, boundaries[0], ACCOUNT, approved, TODAY)
+    assert doc["module"]["boundary"]["log_destination"] is None

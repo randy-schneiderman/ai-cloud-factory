@@ -328,3 +328,25 @@ def test_local_logs_need_no_destination(company_doc):
     del company_doc["org"]["audit_log_destination"]
     company_doc["guardrails"]["audit_logs"] = "local"
     assert effective_company(company_doc)
+
+
+@pytest.mark.parametrize("pattern", [
+    "aws@acme.com", "{boundary}+{boundary}@acme.com", "{boundary}+{org}@acme.com",
+    "{boundary}{@acme.com", "{Boundary}@acme.com"])
+def test_account_email_takes_the_boundary_exactly_once(pattern, company_doc):
+    company_doc["org"]["account_email"] = pattern
+    assert problems(company_doc) == [
+        "org.account_email: must contain {boundary} exactly once and no other placeholder, "
+        "such as aws+{boundary}@acme.com"]
+
+
+def test_account_email_is_required_on_aws(company_doc):
+    del company_doc["org"]["account_email"]
+    assert problems(company_doc) == ["org.account_email: is required on aws"]
+
+
+@pytest.mark.parametrize("cloud", ["azure", "gcp"])
+def test_account_email_is_only_for_aws(cloud, company_doc):
+    company_doc["cloud"] = cloud
+    company_doc["catalog"].pop("approved", None)
+    assert "org.account_email: is only for aws; remove it" in problems(company_doc)
