@@ -1,0 +1,204 @@
+import copy
+from datetime import date
+
+import pytest
+
+from cloud_factory.company import effective_company, guardrails_for, load_defaults
+from cloud_factory.errors import SpecError
+from cloud_factory.schemas import validate
+
+FACTORY_ITEMS = ["foundation", "account", "boundary"]
+EXAMPLES = ["api-postgres", "vm-backup", "kubernetes-service", "data-landing-zone",
+            "private-ai-docs"]
+
+
+def public_ip_exception():
+    return {"guardrail": "public_ip", "value": "allowed", "boundaries": ["acme-orders-dev"],
+            "reason": "partner test", "expires": "2027-01-31"}
+
+
+def problems(doc):
+    with pytest.raises(SpecError) as error:
+        effective_company(doc)
+    return error.value.problems
+
+
+@pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
+def test_defaults_for_each_cloud(cloud):
+    defaults = load_defaults(cloud)
+    approved = defaults.pop("catalog")["approved"]
+    assert approved == {f"{cloud}/{name}": {"source": "public", "version": "0.1.0"}
+                        for name in FACTORY_ITEMS + EXAMPLES}
+    assert defaults == {
+        "starting_point": "new",
+        "hierarchy": ["platform", "workloads/prod", "workloads/nonprod"],
+        "guardrails": {
+            "public_ip": "denied", "public_storage": "denied",
+            "encryption_at_rest": "required", "identity_keys": "denied", "audit_logs": "central",
+            "required_tags": ["app", "owner", "environment", "cost_center"]},
+        "naming": {"boundary": "{org}-{app}-{env}", "resource": "{org}-{app}-{env}-{resource}"},
+        "iam": {"trusted": [], "extra_access": []},
+        "policies": [], "exceptions": [], "tags": {}, "networks": [],
+    }
+
+
+def test_defaults_of_an_unknown_cloud_is_a_programming_error():
+    with pytest.raises(ValueError):
+        load_defaults("oracle")
+
+
+def test_company_fixture(company):
+    assert (company["company"], company["cloud"]) == ("acme", "aws")
+    assert company["guardrails"]["allowed_regions"] == ["us-east-1"]
+    assert {"workloads/nonprod", "workloads/prod"} <= set(company["hierarchy"])
+    assert company["naming"]["boundary"] == "{org}-{app}-{env}"
+
+
+@pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
+def test_every_cloud_gives_a_valid_company(make_company, cloud):
+    result = make_company(cloud)
+    validate(result, "effective")
+    assert result["cloud"] == cloud
+    assert f"{cloud}/foundation" in result["catalog"]["approved"]
+
+
+def test_maps_combine_and_lists_replace(company_doc):
+    company_doc["guardrails"] = {"allowed_regions": ["us-east-1"], "required_tags": ["app"]}
+    result = effective_company(company_doc)["guardrails"]
+    assert result["required_tags"] == ["app"]
+    assert result["public_ip"] == "denied"
+
+
+def test_part_of_a_default_item_can_be_changed(company_doc):
+    company_doc["catalog"]["approved"] = {"aws/vm-backup": {"locked": {"backup_days": 30}}}
+    assert effective_company(company_doc)["catalog"]["approved"]["aws/vm-backup"] == {
+        "source": "public", "version": "0.1.0", "locked": {"backup_days": 30}}
+
+
+def test_inputs_are_not_changed(company_doc):
+    company_doc["catalog"]["approved"] = {"aws/vm-backup": False}
+    before = copy.deepcopy(company_doc)
+    result = effective_company(company_doc)
+    result["guardrails"]["allowed_regions"].append("eu-west-1")
+    result["catalog"]["sources"][0]["name"] = "changed"
+    result["hierarchy"].append("changed")
+    assert company_doc == before
+    assert load_defaults("aws")["hierarchy"] == ["platform", "workloads/prod", "workloads/nonprod"]
+
+
+def test_missing_regions_reported(company_doc):
+    del company_doc["guardrails"]
+    with pytest.raises(SpecError, match="allowed_regions"):
+        effective_company(company_doc)
+
+
+def test_version_must_match_running_factory(company_doc):
+    company_doc["factory_version"] = "9.9.9"
+    with pytest.raises(SpecError, match="factory_version"):
+        effective_company(company_doc)
+
+
+def test_null_override_rejected(company_doc):
+    company_doc["tags"] = None
+    assert problems(company_doc)[0].startswith("tags: is empty")
+
+
+def test_null_inside_locked_settings_rejected(company_doc):
+    company_doc["catalog"]["approved"] = {"aws/vm-backup": {"locked": {"days": [None]}}}
+    assert problems(company_doc) == [
+        "catalog.approved.aws/vm-backup.locked.days[0]: is empty; give it a value or remove the line"]
+
+
+@pytest.mark.parametrize("today,expected", [("2027-01-31", "allowed"), ("2027-02-01", "denied")])
+def test_exception_lasts_through_its_expiry_day(company, today, expected):
+    company["exceptions"] = [public_ip_exception()]
+    assert guardrails_for(company, "acme-orders-dev", date.fromisoformat(today))["public_ip"] == expected
+
+
+def test_exception_only_affects_named_boundary(company):
+    company["exceptions"] = [public_ip_exception()]
+    today = date(2027, 1, 1)
+    assert guardrails_for(company, "acme-orders-prod", today)["public_ip"] == "denied"
+
+
+def test_guardrails_for_does_not_change_the_company(company):
+    company["exceptions"] = [{**public_ip_exception(), "guardrail": "allowed_regions",
+                              "value": ["eu-west-1"]}]
+    before = copy.deepcopy(company)
+    result = guardrails_for(company, "acme-orders-dev", date(2027, 1, 1))
+    assert result["allowed_regions"] == ["eu-west-1"]
+    result["allowed_regions"].append("x")
+    result["required_tags"].append("x")
+    assert company == before
+
+
+def test_item_can_be_unapproved(company_doc):
+    company_doc.setdefault("catalog", {}).setdefault("approved", {})["aws/vm-backup"] = False
+    assert "aws/vm-backup" not in effective_company(company_doc)["catalog"]["approved"]
+
+
+@pytest.mark.parametrize("name", FACTORY_ITEMS)
+def test_factory_items_cannot_be_unapproved(company_doc, name):
+    company_doc["catalog"]["approved"] = {f"aws/{name}": False}
+    assert problems(company_doc) == [
+        f"catalog.approved.aws/{name}: the factory needs this item; it cannot be set to false"]
+
+
+def test_unapproving_a_misspelled_item_is_reported(company_doc):
+    company_doc["catalog"]["approved"] = {"aws/vm-bakup": False}
+    assert problems(company_doc) == [
+        "catalog.approved.aws/vm-bakup: is not a default item, so there is nothing to remove; "
+        "check the spelling"]
+
+
+def test_impossible_expiry_date_rejected(company_doc):
+    company_doc["exceptions"] = [{**public_ip_exception(), "expires": "2027-13-45"}]
+    with pytest.raises(SpecError, match="expires"):
+        effective_company(company_doc)
+
+
+def test_unknown_places_and_sources_reported(company_doc):
+    company_doc["policies"] = [{"name": "p", "place": "nowhere", "file": "p.json"}]
+    with pytest.raises(SpecError, match=r"policies\[0\].place: nowhere"):
+        effective_company(company_doc)
+
+
+def test_every_reference_problem_is_reported(company_doc):
+    company_doc["factory_version"] = "9.9.9"
+    company_doc["policies"] = [{"name": "p", "place": "nowhere", "file": "p.json"}]
+    company_doc["iam"]["extra_access"] = [{"group": "g", "role": "reader", "place": "elsewhere"}]
+    company_doc["catalog"]["approved"] = {"aws/mine": {"source": "private", "version": "1.0.0"},
+                                          "aws/account": False}
+    company_doc["exceptions"] = [{**public_ip_exception(), "value": "maybe"}]
+    assert sorted(problems(company_doc)) == [
+        "catalog.approved.aws/account: the factory needs this item; it cannot be set to false",
+        "catalog.approved.aws/mine.source: private is not in catalog.sources",
+        "exceptions[0].value: must be one of: denied, allowed",
+        "factory_version: is 9.9.9 but the factory running is 0.1.0",
+        "iam.extra_access[0].place: elsewhere is not in hierarchy",
+        "policies[0].place: nowhere is not in hierarchy",
+    ]
+
+
+def test_default_items_need_the_public_source(company_doc):
+    company_doc["catalog"]["sources"] = [{"name": "private", "url": "https://example.com/c.git"}]
+    assert "catalog.approved.aws/foundation.source: public is not in catalog.sources" in problems(
+        company_doc)
+
+
+@pytest.mark.parametrize("guardrail,value", [
+    ("public_ip", "allowed"), ("public_storage", "denied"), ("identity_keys", "allowed"),
+    ("encryption_at_rest", "optional"), ("audit_logs", "local"),
+    ("allowed_regions", ["eu-west-1"]), ("required_tags", [])])
+def test_legal_exception_values(company_doc, guardrail, value):
+    company_doc["exceptions"] = [{**public_ip_exception(), "guardrail": guardrail, "value": value}]
+    effective_company(company_doc)
+
+
+@pytest.mark.parametrize("guardrail,value", [
+    ("public_ip", ["allowed"]), ("encryption_at_rest", "denied"), ("audit_logs", "allowed"),
+    ("allowed_regions", "eu-west-1"), ("allowed_regions", []), ("required_tags", "app")])
+def test_illegal_exception_values(company_doc, guardrail, value):
+    company_doc["exceptions"] = [{**public_ip_exception(), "guardrail": guardrail, "value": value}]
+    found = problems(company_doc)
+    assert len(found) == 1 and found[0].startswith("exceptions[0].value: ")
