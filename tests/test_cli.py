@@ -101,7 +101,8 @@ class Company:
             place: f"id-of-{place}" for place in self.effective["hierarchy"]})
 
     def account_output(self):
-        values = {"cloud_id": {"azure": "sub-1", "aws": "111122223333",
+        values = {"boundary_id": "acme-orders-dev",
+                  "cloud_id": {"azure": "sub-1", "aws": "111122223333",
                                "gcp": "acme-orders-dev"}[self.cloud],
                   "enforced_by": dict.fromkeys(GUARDRAILS, "cloud")}
         # Terraform leaves an output that is null out altogether.
@@ -120,7 +121,8 @@ class Company:
         else:
             identity["provider"] = ("projects/123/locations/global/workloadIdentityPools/"
                                     "github/providers/github")
-        return tf_output(self.root / "outputs.json", state=state, deploy_identity=identity)
+        return tf_output(self.root / "outputs.json", boundary_id="acme-orders-dev",
+                         state=state, deploy_identity=identity)
 
     def command(self, name, **replaced):
         """The arguments of the factory command `name`."""

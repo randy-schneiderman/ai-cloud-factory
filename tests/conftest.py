@@ -220,11 +220,12 @@ def build(company, make_request, approved):
                                  "id": "vpc-0abc", "subnets": ["subnet-0abc"]}]
         boundary = expand_request(settings, make_request(envs=("dev",), network="shared-dev"),
                                   today=today)[0]
-        account = {"cloud_id": "111122223333",
+        account = {"boundary_id": boundary.id, "cloud_id": "111122223333",
                    "admin_role": "arn:aws:iam::111122223333:role/factory-admin",
                    "enforced_by": {name: "pipeline" if name == "required_tags" else "cloud"
                                    for name in settings["guardrails"]}}
         outputs = {
+            "boundary_id": boundary.id,
             "state": {"bucket": "acme-orders-dev-tfstate", "prefix": "apps/",
                       "region": "us-east-1"},
             "deploy_identity": {"deploy_as": "arn:aws:iam::111122223333:role/deploy",
@@ -276,7 +277,8 @@ def render_kind(make_company, make_request):
         if name == "account":
             return render_account(company, boundary, {boundary.place: "place-1"}, approved,
                                   TODAY)
-        account = {key: _RENDER[cloud][key] for key in ("cloud_id", "admin_role")}
+        account = {"boundary_id": boundary.id,
+                   **{key: _RENDER[cloud][key] for key in ("cloud_id", "admin_role")}}
         return render_boundary(company, boundary, account, approved, TODAY)
     return render
 
@@ -295,11 +297,12 @@ def render_cloud(make_company, make_request):
         where = ({"bucket": "tfstate", "storage_account": storage} if cloud == "azure"
                  else {"bucket": storage})
         outputs = {
+            "boundary_id": boundary.id,
             "state": {**where, "prefix": "apps/", **_RENDER[cloud]["state"]},
             "deploy_identity": {"deploy_as": "deployer", "auth": "oidc",
                                 **_RENDER[cloud]["identity"]},
         }
-        account = {"cloud_id": _RENDER[cloud]["cloud_id"],
+        account = {"boundary_id": boundary.id, "cloud_id": _RENDER[cloud]["cloud_id"],
                    "enforced_by": dict.fromkeys(company["guardrails"], "cloud")}
         handoff = build_handoff(company, boundary, account, outputs, {item.item: item}, TODAY)
         return render_app(handoff, [Use("api_postgres", item, {})])

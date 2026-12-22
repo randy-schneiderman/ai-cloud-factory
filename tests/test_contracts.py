@@ -113,8 +113,16 @@ def test_input_table_rows_are_the_rendered_inputs(cloud, name, render_kind):
 @pytest.mark.parametrize("cloud", CLOUDS)
 @pytest.mark.parametrize("name", FACTORY_ITEMS)
 def test_both_output_tables_are_the_rendered_outputs(cloud, name, render_kind):
-    rendered = set(render_kind(cloud, name)["output"])
+    # The factory writes `boundary_id` itself, so it is not one the module must have.
+    rendered = set(render_kind(cloud, name)["output"]) - {"boundary_id"}
     assert names(cell(name, 2)) == set(first_column(f"`{name}` outputs")) == rendered
+
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+def test_roots_with_a_boundary_id_match_the_document(cloud, render_kind):
+    listed = [name for name in FACTORY_ITEMS
+              if "boundary_id" in render_kind(cloud, name)["output"]]
+    assert first_column("The output `boundary_id`") == listed == ["account", "boundary"]
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)
@@ -186,9 +194,10 @@ def returned(make_company, make_request):
                  "region": "us-east-1", "storage_account": storage, "resource_group": "rg"}
         identity = {"deploy_as": "deployer", "auth": "oidc", "tenant_id": "tenant",
                     "provider": "projects/1/locations/global/workloadIdentityPools/p/providers/p"}
-        outputs = {"state": {name: state[name] for name in state_fields},
+        outputs = {"boundary_id": boundary.id,
+                   "state": {name: state[name] for name in state_fields},
                    "deploy_identity": {name: identity[name] for name in identity_fields}}
-        account = {"cloud_id": "1",
+        account = {"boundary_id": boundary.id, "cloud_id": "1",
                    "enforced_by": dict.fromkeys(company["guardrails"], "pipeline")}
         return build_handoff(company, boundary, account, outputs, {}, TODAY)
     return build

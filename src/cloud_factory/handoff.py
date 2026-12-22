@@ -4,15 +4,16 @@ import re
 from datetime import date
 from fnmatch import fnmatchcase
 
-from .boundaries import (Boundary, account_id_problems, boundary_tags, network_of,
-                         state_bucket_name)
+from .boundaries import (Boundary, account_id_problems, boundary_id_problems, boundary_tags,
+                         network_of, state_bucket_name)
 from .catalog import CatalogItem
 from .company import FACTORY_ITEMS, guardrails_for
 from .errors import SpecError
 from .schemas import validate
 
 _ACCOUNT_REQUIRED = ("cloud_id", "enforced_by")
-_ACCOUNT_ALLOWED = (*_ACCOUNT_REQUIRED, "admin_role")  # admin_role is for the factory only
+# boundary_id has a check of its own, and admin_role is for the factory only.
+_ACCOUNT_ALLOWED = (*_ACCOUNT_REQUIRED, "boundary_id", "admin_role")
 _OUTPUTS = ("state", "deploy_identity")
 # Optional in the handoff schema, but the cloud's pipeline cannot work without it.
 _PIPELINE_NEEDS = {"aws": ("state", "region"), "azure": ("deploy_identity", "tenant_id"),
@@ -30,13 +31,17 @@ def _field_problems(path, node, required, allowed):
             + [f"{path}.{name}: is not a known field" for name in node if name not in allowed])
 
 
-def _result_problems(company, account, outputs):
-    """What is wrong with the outer shape of the two modules' results.
+def _result_problems(company, boundary, account, outputs):
+    """What is wrong with the outer shape of the two roots' results, and whose they are.
 
     The handoff schema checks what is inside `state` and `deploy_identity`.
     """
     problems = (_field_problems("account", account, _ACCOUNT_REQUIRED, _ACCOUNT_ALLOWED)
-                + _field_problems("outputs", outputs, _OUTPUTS, _OUTPUTS))
+                + _field_problems("outputs", outputs, _OUTPUTS,
+                                  (*_OUTPUTS, "boundary_id")))
+    for path, result in (("account", account), ("outputs", outputs)):
+        if isinstance(result, dict):
+            problems += boundary_id_problems(boundary, path, result)
     if isinstance(account, dict) and "enforced_by" in account:
         guardrails = company["guardrails"]
         problems += _field_problems("account.enforced_by", account["enforced_by"],
@@ -103,10 +108,10 @@ def build_handoff(company: dict, boundary: Boundary, account: dict, outputs: dic
                   approved: dict[str, CatalogItem], today: date) -> dict:
     """The handoff of one boundary, sharing nothing with the arguments.
 
-    `company` is the effective settings, `account` the account solution's result and `outputs`
-    the boundary solution's. Raises SpecError if a result is not what the handoff needs.
+    `company` is the effective settings, `account` the outputs of the account root and
+    `outputs` those of the boundary root. Raises SpecError if a result is not what the handoff needs.
     """
-    problems = _result_problems(company, account, outputs)
+    problems = _result_problems(company, boundary, account, outputs)
     if isinstance(account, dict) and "cloud_id" in account:
         problems += account_id_problems(boundary, account["cloud_id"])
     if problems:

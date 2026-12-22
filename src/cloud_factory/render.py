@@ -12,8 +12,8 @@ import json
 from datetime import date
 
 from .apps import Use
-from .boundaries import (Boundary, account_id_problems, boundary_tags, network_of,
-                         state_bucket_name)
+from .boundaries import (Boundary, account_id_problems, boundary_id_problems, boundary_tags,
+                         network_of, state_bucket_name)
 from .catalog import CatalogItem
 from .company import account_email, guardrails_for
 from .errors import SpecError
@@ -121,11 +121,15 @@ def _factory_problems(company, name, approved):
             + state_problems(cloud, company["factory_state"], "factory_state"))
 
 
-def _factory_root(company, name, inputs, approved, folder, provider, outputs):
+def _factory_root(company, name, inputs, approved, folder, provider, outputs,
+                  boundary_id=None):
+    """`boundary_id` becomes an output of its own, which says whose outputs these are."""
     cloud = company["cloud"]
     doc = _root(cloud, _backend(cloud, company["factory_state"], folder), provider,
                 {name: _module(approved[f"{cloud}/{name}"], inputs)})
     doc["output"] = {output: {"value": _reference(name, output)} for output in outputs}
+    if boundary_id is not None:
+        doc["output"]["boundary_id"] = {"value": _literal(boundary_id)}
     return doc
 
 
@@ -225,7 +229,7 @@ def render_account(company: dict, boundary: Boundary, place_ids: dict[str, str],
     provider = _provider(company["cloud"], company["factory_state"].get("region"), tags)
     return _factory_root(company, "account", inputs, approved,
                          f"boundaries/{boundary.id}/account", provider,
-                         ("cloud_id", "admin_role", "enforced_by"))
+                         ("cloud_id", "admin_role", "enforced_by"), boundary.id)
 
 
 def _account_problems(account):
@@ -247,7 +251,9 @@ def render_boundary(company: dict, boundary: Boundary, account: dict,
 
     Its state is in the factory's bucket, where the team cannot change it.
     """
-    problems = _factory_problems(company, "boundary", approved) + _account_problems(account)
+    problems = (_factory_problems(company, "boundary", approved)
+                + boundary_id_problems(boundary, "account", account)
+                + _account_problems(account))
     if not problems:
         problems = account_id_problems(boundary, account["cloud_id"])
     if problems:
@@ -267,7 +273,7 @@ def render_boundary(company: dict, boundary: Boundary, account: dict,
                          account.get("admin_role"))
     return _factory_root(company, "boundary", inputs, approved,
                          f"boundaries/{boundary.id}/contents", provider,
-                         ("state", "deploy_identity"))
+                         ("state", "deploy_identity"), boundary.id)
 
 
 def render_app(handoff: dict, uses: list[Use]) -> dict:

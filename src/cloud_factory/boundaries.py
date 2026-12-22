@@ -223,6 +223,16 @@ def state_bucket_name(cloud: str, boundary_id: str) -> str:
     return boundary_id.replace("-", "")[:18] + digest
 
 
+def boundary_id_problems(boundary: Boundary, path: str, result: dict) -> list[str]:
+    """`result`, the outputs of one of the factory's roots, must be this boundary's own."""
+    if "boundary_id" not in result:
+        return [f"{path}.boundary_id: is required but missing"]
+    if result["boundary_id"] != boundary.id:
+        return [f"{path}.boundary_id: must be {boundary.id}; these are the outputs of another "
+                "boundary's root"]
+    return []
+
+
 def account_id_problems(boundary: Boundary, cloud_id) -> list[str]:
     """A boundary with a supplied subscription must be filled there and nowhere else."""
     given = boundary.existing_id

@@ -14,7 +14,7 @@ from cloud_factory.render import (render_account, render_app, render_boundary,
                                   render_foundation, to_tf_json)
 
 TODAY = date(2026, 12, 22)
-ACCOUNT = {"cloud_id": "111122223333",
+ACCOUNT = {"boundary_id": "acme-orders-dev", "cloud_id": "111122223333",
            "admin_role": "arn:aws:iam::111122223333:role/FactoryAdmin"}
 # Text that Terraform would run if it were written as it is.
 CODE = '${file("/etc/passwd")}'
@@ -122,12 +122,22 @@ def test_factory_roots_escape_every_block(company, boundaries, approved):
                        owner_group=CODE, network={"id": CODE, "subnets": [CODE]})
     docs = [render_foundation(company, approved, {}),
             render_account(company, boundary, {boundary.place: CODE}, approved, TODAY),
-            render_boundary(company, boundary, {"cloud_id": CODE, "admin_role": CODE},
+            render_boundary(company, boundary, {"boundary_id": boundary.id, "cloud_id": CODE,
+                                                "admin_role": CODE},
                             approved, TODAY)]
     for doc, name in zip(docs, ("foundation", "account", "boundary")):
-        assert expressions(doc) == [output["value"] for output in doc["output"].values()]
+        assert expressions(doc) == [output["value"] for key, output in doc["output"].items()
+                                    if key != "boundary_id"]
         assert all(re.fullmatch(rf"\$\{{module\.{name}\.\w+\}}", text)
                    for text in expressions(doc))
+
+
+def test_boundary_id_output_is_plain_text(company, boundaries, approved):
+    boundary = replace(boundaries[0], id=CODE)
+    docs = [render_account(company, boundary, {boundary.place: "p"}, approved, TODAY),
+            render_boundary(company, boundary, {**ACCOUNT, "boundary_id": CODE}, approved,
+                            TODAY)]
+    assert [doc["output"]["boundary_id"] for doc in docs] == [{"value": WRITTEN}] * 2
 
 
 @pytest.mark.parametrize("cloud,backend,must_have", [
@@ -196,7 +206,8 @@ def test_roots_before_the_boundary_is_filled_are_not_tied_to_it(cloud, provider,
 
 
 def test_boundary_without_admin_role_assumes_none(company, boundaries, approved):
-    doc = render_boundary(company, boundaries[0], {"cloud_id": "111122223333"}, approved, TODAY)
+    doc = render_boundary(company, boundaries[0], {**ACCOUNT, "admin_role": None}, approved,
+                          TODAY)
     assert "assume_role" not in doc["provider"]["aws"]
 
 
@@ -204,8 +215,9 @@ def test_factory_roots_return_the_contract_outputs(render_kind):
     for name, outputs in (("foundation", ["place_ids"]),
                           ("account", ["cloud_id", "admin_role", "enforced_by"]),
                           ("boundary", ["state", "deploy_identity"])):
+        own = {} if name == "foundation" else {"boundary_id": {"value": "acme-orders-dev"}}
         assert render_kind("aws", name)["output"] == {
-            output: {"value": f"${{module.{name}.{output}}}"} for output in outputs}
+            **own, **{output: {"value": f"${{module.{name}.{output}}}"} for output in outputs}}
 
 
 def test_factory_module_inputs(company, boundaries, approved):
@@ -219,7 +231,8 @@ def test_factory_module_inputs(company, boundaries, approved):
         "place": "workloads/nonprod", "place_id": "ou-1", "existing_id": None,
         "email": "aws+acme-orders-dev@acme.com"}
     assert account["network"] == {"id": "vpc-0abc", "subnets": ["subnet-0abc"]}
-    boundary = render_boundary(company, boundaries[1], ACCOUNT, approved,
+    boundary = render_boundary(company, boundaries[1],
+                               {**ACCOUNT, "boundary_id": "acme-orders-prod"}, approved,
                                TODAY)["module"]["boundary"]
     assert boundary["network"] is None
     assert boundary["state_bucket"] == "acme-orders-prod-tfstate"
@@ -247,7 +260,8 @@ def test_expired_exceptions_not_applied_to_a_boundary(company, boundaries, appro
 
 
 def test_boundary_state_is_separate_and_never_the_teams(company, boundaries, approved):
-    dev, prod = [render_boundary(company, boundary, ACCOUNT, approved, TODAY)
+    dev, prod = [render_boundary(company, boundary, {**ACCOUNT, "boundary_id": boundary.id},
+                                 approved, TODAY)
                  for boundary in boundaries]
     states = [doc["terraform"]["backend"]["s3"] for doc in (dev, prod)]
     assert states[0]["key"] != states[1]["key"]
@@ -285,7 +299,8 @@ def test_every_missing_value_is_reported_at_once(company, boundaries, approved):
     assert problems_of(render_account, company, boundaries[0], {}, approved, TODAY) == [
         missing_region, "place_ids.workloads/nonprod: is required but missing"]
     assert problems_of(render_boundary, company, boundaries[0], {}, approved, TODAY) == [
-        missing_region, "account.cloud_id: is required but missing"]
+        missing_region, "account.boundary_id: is required but missing",
+        "account.cloud_id: is required but missing"]
 
 
 @pytest.mark.parametrize("account,path", [
@@ -293,8 +308,15 @@ def test_every_missing_value_is_reported_at_once(company, boundaries, approved):
     ({"cloud_id": "1", "admin_role": ""}, "account.admin_role"),
     ({"cloud_id": "1", "admin_role": ["a"]}, "account.admin_role")])
 def test_account_result_must_be_usable(account, path, company, boundaries, approved):
+    account = {"boundary_id": boundaries[0].id, **account}
     found = problems_of(render_boundary, company, boundaries[0], account, approved, TODAY)
     assert [problem.split(":")[0] for problem in found] == [path]
+
+
+def test_account_result_of_another_boundary_rejected(company, boundaries, approved):
+    assert problems_of(render_boundary, company, boundaries[1], ACCOUNT, approved, TODAY) == [
+        "account.boundary_id: must be acme-orders-prod; these are the outputs of another "
+        "boundary's root"]
 
 
 def _item(name):
@@ -352,7 +374,9 @@ def test_account_is_told_the_subscription_to_use(make_company, make_request):
     approved = {f"azure/{name}": _item(name) for name in ("account", "boundary")}
     account = render_account(company, boundary, {boundary.place: "p"}, approved, TODAY)
     assert account["module"]["account"]["boundary"]["existing_id"] == existing
-    contents = render_boundary(company, boundary, {"cloud_id": existing}, approved, TODAY)
+    contents = render_boundary(company, boundary,
+                               {"boundary_id": boundary.id, "cloud_id": existing}, approved,
+                               TODAY)
     assert "existing_id" not in contents["module"]["boundary"]["boundary"]
 
 
@@ -369,7 +393,7 @@ def test_account_must_be_the_supplied_subscription(company, boundaries, approved
     boundary = replace(boundaries[0], existing_id=SUBSCRIPTION)
     assert problems_of(render_boundary, company, boundary, ACCOUNT, approved, TODAY) == [
         f"account.cloud_id: must be {SUBSCRIPTION}, the subscription the request gave"]
-    account = {"cloud_id": SUBSCRIPTION.upper()}
+    account = {"boundary_id": boundary.id, "cloud_id": SUBSCRIPTION.upper()}
     assert render_boundary(company, boundary, account, approved, TODAY)
 
 

@@ -49,6 +49,18 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 - The azure and gcp foundation and account roots name no subscription or project. The pipeline's
   environment does.
 
+### The output `boundary_id`
+
+These roots have one more output, `boundary_id`. The factory writes it into the root as plain
+text. Modules do not return it.
+
+| Root | Its `boundary_id` must be this boundary's ID when it is read by |
+|---|---|
+| `account` | the `boundary` and `handoff` commands |
+| `boundary` | the `handoff` command |
+
+So the outputs of one boundary cannot be used for another by mistake.
+
 ## First-time setup
 
 The company does this by hand, for both starting points, before the first run.

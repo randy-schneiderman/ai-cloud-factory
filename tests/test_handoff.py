@@ -23,9 +23,11 @@ def parts(company, make_request, approved):
     return {
         "company": company,
         "boundary": boundary,
-        "account": {"cloud_id": "111122223333", "admin_role": None,
+        "account": {"boundary_id": boundary.id, "cloud_id": "111122223333",
+                    "admin_role": None,
                     "enforced_by": {name: "cloud" for name in ENFORCED}},
         "outputs": {
+            "boundary_id": boundary.id,
             "state": {"bucket": "acme-orders-dev-tfstate", "prefix": "apps/",
                       "region": "us-east-1"},
             "deploy_identity": {"deploy_as": "deployer", "auth": "oidc"},
@@ -136,6 +138,16 @@ def test_guardrail_without_enforcer_rejected(parts):
 def test_missing_result_rejected(parts, path):
     del parts[path[0]][path[1]]
     assert f"{'.'.join(path)}: is required but missing" in problems_of(parts)
+
+
+@pytest.mark.parametrize("result", ["account", "outputs"])
+def test_results_of_another_boundary_rejected(parts, result):
+    parts[result]["boundary_id"] = "acme-orders-prod"
+    assert problems_of(parts) == [
+        f"{result}.boundary_id: must be acme-orders-dev; these are the outputs of another "
+        "boundary's root"]
+    del parts[result]["boundary_id"]
+    assert problems_of(parts) == [f"{result}.boundary_id: is required but missing"]
 
 
 def test_result_that_is_not_a_map_rejected(parts):
