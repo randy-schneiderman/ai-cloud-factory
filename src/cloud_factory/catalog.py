@@ -39,6 +39,14 @@ _SETTING_KEYWORDS = (
     "maxProperties",
     "anyOf", "allOf", "oneOf", "not", "if", "then", "else",
     "title", "description", "default", "examples")
+# Keywords that are skipped for any other kind of value: (the types that have them, keywords).
+_KEYWORDS_OF_A_KIND = (
+    (("string",), ("minLength", "maxLength", "pattern", "format")),
+    (("number", "integer"), ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")),
+    (("array",), ("items", "prefixItems", "minItems", "maxItems", "uniqueItems")),
+    (("object",), ("properties", "required", "additionalProperties", "propertyNames",
+                   "minProperties", "maxProperties")),
+)
 # The JSON Schema keywords that hold further schemas: one, a list, or a map of name to schema.
 _ONE_SCHEMA = ("additionalProperties", "items", "contains", "not", "if", "then", "else",
                "propertyNames", "unevaluatedItems", "unevaluatedProperties", "contentSchema")
@@ -67,7 +75,7 @@ def _pattern_faults(pattern):
     """What makes a pattern accept more than it says.
 
     Only a final `$` is checked strictly: elsewhere Python lets a newline follow it. An inline
-    flag changes how the rest is read, and \\d, \\w and \\s also match non-ASCII characters.
+    flag changes how the rest is read, and \\d, \\w, \\s and \\b follow non-ASCII characters too.
     """
     faults, index, in_class = {}, 0, False
     while index < len(pattern):
@@ -77,6 +85,9 @@ def _pattern_faults(pattern):
             if pattern[index:index + 1].lower() in ("d", "w", "s"):
                 faults[f"\\{pattern[index]} also matches non-ASCII characters; write out the "
                        "ones you mean, such as [0-9], [A-Za-z0-9_] or [ \\t]"] = None
+            elif pattern[index:index + 1].lower() == "b":
+                faults[f"\\{pattern[index]} counts non-ASCII letters as part of a word; write "
+                       "out the characters that may come next"] = None
         elif in_class:
             in_class = char != "]"
         elif char == "[":
@@ -95,6 +106,16 @@ def _pattern_faults(pattern):
     return list(faults)
 
 
+def _type_problems(schema, path):
+    """Find keywords with no `type` beside them that makes them apply."""
+    declared = schema.get("type")
+    declared = declared if isinstance(declared, list) else [declared]
+    return [f"{path}.{key}: only applies to some values; add `type: {' or '.join(types)}` "
+            "beside it"
+            for types, keywords in _KEYWORDS_OF_A_KIND if not any(t in declared for t in types)
+            for key in keywords if key in schema]
+
+
 def _keyword_problems(schema, path, top=True):
     """Find rules that would not be fully enforced, in this schema and the ones inside it.
 
@@ -111,6 +132,7 @@ def _keyword_problems(schema, path, top=True):
             problems.append(f"{path}.{key}: the keyword {key} is not allowed; "
                             "check the spelling or remove it")
     if not top:
+        problems += _type_problems(schema, path)
         problems += [f"{path}.{key}: does nothing without `if`; add one or remove {key}"
                      for key in ("then", "else") if key in schema and "if" not in schema]
         if "format" in schema and schema["format"] != "date":

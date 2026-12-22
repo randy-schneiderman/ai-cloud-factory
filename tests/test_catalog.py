@@ -327,7 +327,8 @@ def test_date_format_and_rules_inside_a_setting_are_accepted(catalog_repo):
     catalog_repo.release(API, "1.0.0", settings=settings(
         title="t", description="d", required=["a"], properties={
             "a": {"type": "string", "format": "date"},
-            "b": {"type": "object", "minProperties": 1, "anyOf": [{"required": ["c"]}]}}))
+            "b": {"type": "object", "minProperties": 1,
+                  "anyOf": [{"type": "object", "required": ["c"]}]}}))
     check_catalog(catalog_repo.path)
 
 
@@ -369,14 +370,17 @@ def test_unlisted_keywords_are_refused_wherever_they_are(keyword, schema, place,
 def test_every_listed_keyword_is_accepted(catalog_repo):
     catalog_repo.release(API, "1.0.0", settings=of_setting(
         type="object", title="t", description="d", default={}, examples=[{}], minProperties=0,
-        maxProperties=9, required=[], propertyNames={"minLength": 1, "maxLength": 9},
+        maxProperties=9, required=[],
+        propertyNames={"type": "string", "minLength": 1, "maxLength": 9},
         additionalProperties={"enum": [1], "const": 1}, properties={
-            "n": {"minimum": 1, "maximum": 9, "exclusiveMinimum": 0, "exclusiveMaximum": 10},
-            "l": {"items": {}, "prefixItems": [{}], "minItems": 1, "maxItems": 2,
+            "n": {"type": "integer", "minimum": 1, "maximum": 9, "exclusiveMinimum": 0,
+                  "exclusiveMaximum": 10},
+            "l": {"type": "array", "items": {}, "prefixItems": [{}], "minItems": 1, "maxItems": 2,
                   "uniqueItems": True},
             "c": {"anyOf": [{}], "allOf": [{}], "oneOf": [{}], "not": {"type": "null"},
                   "if": {}, "then": {}, "else": {}},
-            "s": {"pattern": "^(?:a)(?=b)(?!c)b(?<=b)(?<!c)(?P<n>d)(?#e)$", "format": "date"}}))
+            "s": {"type": "string", "pattern": "^(?:a)(?=b)(?!c)b(?<=b)(?<!c)(?P<n>d)(?#e)$",
+                  "format": "date"}}))
     load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0")
 
 
@@ -401,3 +405,54 @@ def test_locked_value_is_held_to_the_same_rules_as_a_given_one(company, catalog_
     approve(company, locked={"a": "x\n"})
     [problem] = problems(approved_items, company, {"public": catalog_repo.path})
     assert problem.startswith("catalog.approved.aws/api-postgres.locked.a: ")
+
+
+TYPED_KEYWORDS = [
+    ("string", "string", {"minLength": 1, "maxLength": 2, "pattern": "^a$", "format": "date"}),
+    ("number", "number or integer", {"minimum": 1, "maximum": 5, "exclusiveMinimum": 0,
+                                     "exclusiveMaximum": 6}),
+    ("array", "array", {"items": {}, "prefixItems": [{}], "minItems": 1, "maxItems": 2,
+                        "uniqueItems": True}),
+    ("object", "object", {"properties": {}, "required": [], "additionalProperties": False,
+                          "propertyNames": {}, "minProperties": 1, "maxProperties": 2}),
+]
+KEYWORD_CASES = [(keyword, value, kind, named)
+                 for kind, named, keywords in TYPED_KEYWORDS
+                 for keyword, value in keywords.items()]
+
+
+@pytest.mark.parametrize("keyword, value, kind, named", KEYWORD_CASES)
+def test_keyword_needs_a_type_of_its_kind(keyword, value, kind, named, catalog_repo):
+    other = "boolean"
+    for wrong in ({}, {"type": other}, {"type": [other, "null"]}):
+        catalog_repo.write(API, settings=of_setting(**wrong, **{keyword: value}))
+        found = problems(check_catalog, catalog_repo.path)
+        assert [line for line in found if f"properties.a.{keyword}: " in line
+                and f"`type: {named}`" in line], found
+    for right in (kind, [kind, "null"]):
+        catalog_repo.write(API, settings=of_setting(type=right, **{keyword: value}))
+        check_catalog(catalog_repo.path)
+
+
+def test_integer_takes_number_limits(catalog_repo):
+    catalog_repo.write(API, settings=of_setting(type="integer", maximum=5))
+    check_catalog(catalog_repo.path)
+
+
+@pytest.mark.parametrize("place, schema", [
+    ("anyOf[0]", {"type": "integer", "anyOf": [{"maximum": 5}]}),
+    ("if", {"type": "integer", "if": {"minimum": 1}, "then": {}}),
+    ("not", {"type": "string", "not": {"pattern": "^a$"}}),
+    ("items", {"type": "array", "items": {"maxLength": 1}}),
+    ("propertyNames", {"type": "object", "propertyNames": {"maxLength": 1}})])
+def test_type_must_sit_in_the_same_schema(place, schema, catalog_repo):
+    catalog_repo.release(API, "1.0.0", settings=of_setting(**schema))
+    found = problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0")
+    assert any(f"properties.a.{place}." in line and "`type: " in line for line in found)
+
+
+@pytest.mark.parametrize("pattern", [r"^a\b", r"\Ba$", r"^[\b]$"])
+def test_word_boundaries_are_refused(pattern, catalog_repo):
+    catalog_repo.write(API, settings=of_setting(type="string", pattern=pattern))
+    found = problems(check_catalog, catalog_repo.path)
+    assert any("properties.a.pattern: " in line for line in found)
