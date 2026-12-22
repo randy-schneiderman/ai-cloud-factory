@@ -147,7 +147,8 @@ delete lock on the subscription.
 
 The boundary gets:
 
-- a bucket or storage account named exactly `state_bucket`: versioned, encrypted, private
+- a bucket or storage account named exactly `state_bucket`: encrypted, private and recoverable
+  (see [State recovery](#state-recovery))
 - a deploy identity that works only in this boundary and can read, write and lock that state
 - use of `network`, when it is not `null`
 - where useful, settings inside the account that match the guardrails. Never weaker ones
@@ -238,7 +239,8 @@ them roles. It can read and write state objects. It **cannot change**:
 
 - its own trust or rights, or `admin_role`
 - the guardrails, or where audit logs go
-- the state storage's settings
+- the state storage's settings, including versioning, soft delete and how long old versions are
+  kept
 - the company's network: networks, subnets, peerings, routes and the network team's security
   groups. It may join resources to the subnets and manage security groups it created
 
@@ -246,9 +248,9 @@ Nor can it grant a workload identity a role that could change any of these.
 
 | Cloud | Usual mechanism | Author's choice |
 |---|---|---|
-| aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider, the state bucket's configuration and the permissions boundary. The guardrail SCPs, which also protect the audit trail, are outside its reach. Shared subnets belong to the company's account, so it cannot change them | the exact policies |
-| azure | a custom role on the subscription (never plain `Contributor`), with the exclusions below; `Role Based Access Control Administrator` with a condition that allows only listed roles and bars its own principal; `Storage Blob Data Contributor` and `Storage Queue Data Contributor` on the subscription | how to stop it changing the identity, its federated credential and the storage account. A read-only lock on their resource group does it, but must be lifted to update them |
-| gcp | named admin roles, none of which can change log sinks or grant one that can, never `roles/owner` or `roles/editor`; a condition limiting the roles it may grant; on the host project only use of the subnets, so firewall rules stay with the company | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy |
+| aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider, the state bucket's configuration and the permissions boundary, and on deleting the state bucket or old object versions (`s3:DeleteBucket`, `s3:DeleteObjectVersion`), repeated in the permissions boundary. The guardrail SCPs, which also protect the audit trail, are outside its reach. Shared subnets belong to the company's account, so it cannot change them | the exact policies |
+| azure | a custom role on the subscription (never plain `Contributor`), with the exclusions below; `Role Based Access Control Administrator` with a condition that allows only listed roles and bars its own principal; `Storage Blob Data Contributor` and `Storage Queue Data Contributor` on the subscription | how to stop it changing the identity, its federated credential and the storage account, versioning and soft delete included. A read-only lock on their resource group does it, but must be lifted to update them |
+| gcp | named admin roles, none of which can change log sinks or grant one that can, never `roles/owner` or `roles/editor`; a condition limiting the roles it may grant; on the host project only use of the subnets, so firewall rules stay with the company | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy. It gets no permission to update or delete the state bucket |
 
 - aws: `boundary` creates the permissions boundary policy `factory-permissions-boundary`. The
   deploy identity may only create roles that carry it, and solutions and blueprints attach it, by
@@ -290,7 +292,9 @@ A workload identity that must join a subnet, such as a cluster's, gets this role
   state. It cannot grant itself any other.
 - An item that creates a workload identity grants it its own data roles.
 - These blob roles also let their holder delete a container, the state container included, through
-  the storage data API, which a lock does not stop.
+  the storage data API. Container soft delete recovers it: restore it within 30 days, before
+  anything creates a container of the same name.
+- That a read-only lock does not stop such a deletion is not yet proven live.
 
 The roles the deploy identity may grant, listed in its condition, include at least:
 
@@ -300,6 +304,21 @@ The roles the deploy identity may grant, listed in its condition, include at lea
   `Storage Queue Data Message Processor`, `Storage Queue Data Message Sender`
 
 `boundary` may list more, but none that could change anything the deploy identity cannot.
+
+## State recovery
+
+An identity that writes state can also damage it, so state must be recoverable on every cloud.
+`boundary` sets this up. The deploy identity cannot change it.
+
+| Cloud | Required on the state storage | Does the state access include deleting objects? |
+|---|---|---|
+| aws | versioning; old versions kept at least 30 days | yes, for the lock file: `s3:DeleteObject`, which only adds a delete marker. Never `s3:DeleteObjectVersion` or `s3:DeleteBucket` |
+| azure | blob versioning, blob soft delete and container soft delete, 30 days | yes: blobs and containers, both recoverable. Never deleting blob versions for good |
+| gcp | versioning; old versions kept at least 30 days | yes: `storage.objects.delete`, needed to overwrite state and to remove the lock. Never `storage.buckets.delete` |
+
+**Open on gcp:** the deploy identity should not be able to delete old versions, but
+`storage.objects.delete` covers them too and it cannot work without it. A 30 day soft delete
+policy on the bucket would keep such deletions recoverable. Not yet decided.
 
 ## Network
 
