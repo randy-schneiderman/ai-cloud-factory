@@ -31,11 +31,53 @@ def test_reads_the_tagged_version_not_the_working_copy(catalog_repo):
 
 def test_item_carries_everything_it_declares(catalog_repo):
     catalog_repo.release(API, "1.0.0", needs_network=True, uses=["aws/postgres@2.0.0"],
-                         outputs=["url"], settings=settings())
+                         outputs=["url"], settings=settings(), notes=["Read the secret."])
     assert load_item(catalog_repo.path, URL, "aws/api-postgres", "1.0.0") == CatalogItem(
         item="aws/api-postgres", tier="solution", version="1.0.0", path=API, fits="a thing",
         source_url=URL, needs_network=True, outputs=("url",),
-        settings=settings(), locked={})
+        settings=settings(), locked={}, notes=("Read the secret.",))
+
+
+@pytest.mark.parametrize("tier", ["module", "solution", "blueprint"])
+def test_notes_are_optional_on_any_tier(tier, catalog_repo):
+    path = f"aws/{FOLDERS[tier]}/thing"
+    catalog_repo.release(path, "1.0.0")
+    assert load_item(catalog_repo.path, URL, "aws/thing", "1.0.0").notes == ()
+    catalog_repo.release(path, "1.1.0", notes=["b", "a"])
+    check_catalog(catalog_repo.path)
+    assert load_item(catalog_repo.path, URL, "aws/thing", "1.1.0").notes == ("b", "a")
+    assert load_item(catalog_repo.path, URL, "aws/thing", "1.0.0").notes == ()
+
+
+def test_notes_at_their_limits_are_accepted(catalog_repo):
+    catalog_repo.write(API, notes=[f"{n:02}" + "x" * 298 for n in range(12)])
+    check_catalog(catalog_repo.path)
+
+
+ONE_LINE = "must be a single line without spaces at either end"
+
+
+@pytest.mark.parametrize("notes,expected", [
+    (None, "notes: is empty; give it a value or remove the line"),
+    ("a note", "notes: must be a list"),
+    ([], "notes: must list at least one entry"),
+    ([f"note {n}" for n in range(13)], "notes: must list at most 12 entries"),
+    (["a", "a"], "notes: lists the same entry twice"),
+    ([""], "notes[0]: must not be empty"),
+    (["x" * 301], "notes[0]: must be at most 300 characters"),
+    ([{"Secrets": "read them"}], "notes[0]: must be text"),
+    ([" a"], f'notes[0]: {ONE_LINE} (got " a")'),
+    (["a "], f'notes[0]: {ONE_LINE} (got "a ")'),
+    (["a\nb"], f'notes[0]: {ONE_LINE} (got "a\\nb")'),
+    (["a\n"], f'notes[0]: {ONE_LINE} (got "a\\n")'),
+    (["a\rb"], f'notes[0]: {ONE_LINE} (got "a\\rb")'),
+    (["a\u2028b"], f'notes[0]: {ONE_LINE} (got "a\\u2028b")'),
+    (["   "], f"notes[0]: {ONE_LINE}")])
+def test_unusable_notes_are_rejected(notes, expected, catalog_repo):
+    catalog_repo.release(API, "1.0.0", notes=notes)
+    assert problems(check_catalog, catalog_repo.path) == [f"{API}/item.yaml: {expected}"]
+    assert problems(load_item, catalog_repo.path, URL, "aws/api-postgres", "1.0.0") == [
+        f"aws/api-postgres@1.0.0: {expected}"]
 
 
 def test_missing_version_names_item_and_version(catalog_repo):

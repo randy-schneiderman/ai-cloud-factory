@@ -575,7 +575,7 @@ The defaults approve these at version `0.1.0` from the source `public`, for each
 
 ### Fields
 
-All are required. No others are allowed.
+All are required except `notes`. No others are allowed.
 
 | Field | Type | Example |
 |---|---|---|
@@ -585,9 +585,22 @@ All are required. No others are allowed.
 | `version` | `x.y.z` | `1.2.0` |
 | `fits` | one line: when to use it | `A container API with a managed Postgres database` |
 | `needs_network` | boolean | `true` |
+| `notes` | optional: 1 to 12 different lines of 1 to 300 characters, with no line break and no space at either end; see [Notes](#notes) | `[Read the database password from its secret; it changes every 7 days.]` |
 | `uses` | list of `<cloud>/<name>@<version>` | `[aws/postgres@2.1.0]` |
 | `outputs` | list of output names | `[url, database_host]` |
 | `settings` | JSON Schema of the settings; see below | `{type: object, additionalProperties: false, properties: {}}` |
+
+### Notes
+
+The handoff gives teams each item's `notes`, `[]` when it has none, and the names in its
+`outputs`. A team's agent plans from the handoff, which does not carry the item's README.
+
+A good note is a fact a team needs to use the item that is not clear from the settings, such as
+how to read a secret or how often it changes. Any tier may have notes, but the handoff carries
+only those of the offered items: a blueprint or solution does not pass on the notes of what it
+`uses`, so repeat there what a team needs.
+
+Notes are copied into every handoff file, so never put a secret or a private detail in them.
 
 ### Tiers and `uses`
 

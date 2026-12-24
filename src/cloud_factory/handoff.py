@@ -100,7 +100,8 @@ def _offered(boundary, approved):
     """The items a team may use, blueprints first, then by name."""
     items = [item for item in approved.values() if is_offered(item, boundary.cloud)]
     return [{"item": item.item, "tier": item.tier, "version": item.version, "fits": item.fits,
-             "needs_network": item.needs_network, "locked": item.locked,
+             "needs_network": item.needs_network, "notes": list(item.notes),
+             "outputs": list(item.outputs), "locked": item.locked,
              "settings_schema": item.settings}
             for item in sorted(items, key=lambda item: (item.tier, item.item))]
 

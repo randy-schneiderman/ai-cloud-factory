@@ -21,6 +21,8 @@ catalog:
     fits: A container API with a managed Postgres database
     needs_network: true
     locked: { backup_days: 30 }
+    notes: ["Read the database password from its secret each time you connect; it changes every 7 days."]
+    outputs: [url, database_host]
     settings_schema:
       type: object
       additionalProperties: false

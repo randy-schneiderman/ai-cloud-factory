@@ -67,6 +67,14 @@ def test_catalog_entry_carries_the_item(handoff):
     assert entry["needs_network"] is True
     assert entry["locked"] == {"backup_days": 30}
     assert entry["settings_schema"]["additionalProperties"] is False
+    assert entry["notes"] == ["Read the database password from its secret."]
+    assert entry["outputs"] == ["database_host"]
+
+
+def test_every_offered_item_says_its_notes_and_outputs(handoff):
+    entry = next(i for i in handoff["catalog"] if i["item"] == "aws/private-ai-docs")
+    assert (entry["notes"], entry["outputs"]) == ([], [])
+    assert all({"notes", "outputs"} <= set(i) for i in handoff["catalog"])
 
 
 def test_blueprints_listed_before_solutions(handoff):

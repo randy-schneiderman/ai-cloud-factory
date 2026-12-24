@@ -127,6 +127,10 @@ def _explain(error, prefix=()):
         message = "must be a real date written as YYYY-MM-DD"
     elif keyword == "minLength" and limit == 1:
         message = "must not be empty"
+    elif keyword == "maxLength":
+        message = f"must be at most {limit} characters"
+    elif keyword == "maxItems":
+        message = f"must list at most {limit} entries"
     elif keyword in ("minItems", "minProperties") and limit == 1:
         message = "must list at least one entry"
     elif keyword == "uniqueItems":
