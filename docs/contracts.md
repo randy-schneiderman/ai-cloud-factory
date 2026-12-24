@@ -441,6 +441,11 @@ The roles the deploy identity may grant, listed in its condition, include at lea
   `Storage Queue Data Message Processor`, `Storage Queue Data Message Sender`
 - `AcrPull`, `Cognitive Services OpenAI User`, `Search Index Data Contributor`,
   `Search Index Data Reader`
+- `Azure Kubernetes Service RBAC Writer`, `Azure Kubernetes Service Cluster User Role`
+
+The condition also asks that the role goes to an app's identity (`principal_type` is
+`ServicePrincipal`), never to a person or a group. The one exception is `Storage Blob Data Reader`.
+So items always set `principal_type`. Not yet proven live.
 
 An item whose workload identity needs a role that is not on the list adds it to `boundary`'s list
 in the same change. Never add a role that could change anything the deploy identity
