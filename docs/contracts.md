@@ -83,7 +83,10 @@ The company does this by hand, for both starting points, before the first run.
 - aws: a company SCP that limits regions, above the factory's places, must exempt the role
   `FactoryAdmin`. `boundary` sets regional defaults in every region that is on by default.
 - aws: enable, on the organization root, the policy types that `account` and `foundation` attach:
-  `SERVICE_CONTROL_POLICY` and `S3_POLICY`.
+  `SERVICE_CONTROL_POLICY` and `S3_POLICY`. The organization needs all features for that.
+- aws: enable IAM Identity Center. `factory_state.region` must be its home region.
+- aws: give every role that the company itself puts into the accounts, for example by a StackSet, the
+  path `/company/`. A team's deploy identity cannot change what is on that path, but can change other roles.
 - gcp: in the project the factory's identity runs from, enable these APIs:
   `orgpolicy.googleapis.com`, `cloudbilling.googleapis.com`,
   `cloudresourcemanager.googleapis.com`, `serviceusage.googleapis.com`, `iam.googleapis.com`,
@@ -167,7 +170,8 @@ nothing back in the cloud.
   rename or remove a place**: Terraform refuses the run.
 - **What holds data is protected.** An item sets `prevent_destroy` or the cloud's own deletion
   protection on databases, storage, machines and clusters. On azure, `account` also refuses their
-  deletion by policy. The platform team lifts it with an exemption that expires. Ending a boundary
+  deletion by policy. A bucket on aws or gcp has neither: the cloud keeps it only while it holds
+  something. A removal that is refused may already have removed other things. The platform team lifts it with an exemption that expires. Ending a boundary
   needs that too.
 - **With `starting_point: existing`, `foundation` creates only below `org.parent_id`.** It reads
   the rest of the organization and changes nothing there.
@@ -485,6 +489,9 @@ subscription, record it in the company spec, then name it in the request.
 
 The network team also provides:
 
+- on aws, private subnets in two zones with a way out, by NAT or VPC endpoints, but no route to an internet
+  gateway and no public addresses given out. For clusters, also DNS resolution and host names in the VPC
+- on aws, a private DNS record for a service that has a `hostname`
 - on azure, a subnet delegated to `Microsoft.App/environments` for container items, and private
   DNS zones for private endpoints
 - on azure, the right to register a private endpoint in a DNS zone outside the boundary's
@@ -508,8 +515,9 @@ above it. `group_id` is the cloud's own ID, from `iam.groups`. `iam.trusted` gra
 access.
 
 Every role is read-only. **None reads stored data or Terraform state**: not files, rows, messages,
-secrets or query results. All of them may see resources, and `reader` sees logs and metrics too, so an
-app that logs data shows it to its readers.
+secrets or query results. `reader` sees resources, logs and metrics, so an app that logs data shows it to
+its readers. `auditor` sees resources, on aws also environment variables and start-up scripts.
+`billing_reader` sees costs only.
 
 - aws: `ReadOnlyAccess` and `SecurityAudit` read more than that, so `account` adds a denial to both.
 - gcp: Google gives project viewers access to each new bucket through two legacy roles. `boundary` and
@@ -527,7 +535,9 @@ app that logs data shows it to its readers.
 
 ## Guardrails
 
-`account` applies all seven, to its one subscription, account or project. `account` and
+`account` applies all seven, to its one subscription, account or project. On aws `boundary` applies the
+part that is set inside the account: VPC Block Public Access, encryption of new volumes, no public
+snapshots or images, and the trail. `account` and
 `boundary` get plain values. A solution or blueprint gets each as `{value, enforced_by}`.
 
 **The pipeline check for guardrails marked `pipeline` does not exist yet; it comes with plan 3.
@@ -549,9 +559,9 @@ Until then such a guardrail is not enforced.**
 |---|---|---|---|---|
 | `allowed_regions` | resources only in these regions | SCP on `aws:RequestedRegion`, global services left out | Azure Policy on locations | org policy `gcp.resourceLocations` |
 | `public_ip` | no public addresses | SCP denying public addresses, Elastic IPs, internet gateways and other public entry points; VPC Block Public Access by `boundary` | Azure Policy denying public IP addresses | org policies `compute.vmExternalIpAccess`, `sql.restrictPublicIp`, `compute.restrictLoadBalancerCreationForTypes`, `compute.restrictProtocolForwardingCreationForTypes`, `run.allowedIngress` |
-| `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy | Azure Policy denying public blob access. Still `pipeline`: a static website can be switched on where Azure Policy does not see it | org policy `storage.publicAccessPrevention` |
-| `identity_keys` | no long-lived identity keys | SCP denying `iam:CreateUser` and `iam:CreateAccessKey` | Azure Policy denying storage shared key access | org policies `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload`, `storage.restrictAuthTypes` (HMAC keys) |
-| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes and databases | always on | always on |
+| `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy; no public snapshots or images, by `boundary` | Azure Policy denying public blob access. Still `pipeline`: a static website can be switched on where Azure Policy does not see it | org policy `storage.publicAccessPrevention` |
+| `identity_keys` | no long-lived identity keys | SCP denying users, access keys, console passwords, service-specific credentials and signing certificates | Azure Policy denying storage shared key access | org policies `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload`, `storage.restrictAuthTypes` (HMAC keys) |
+| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes, file systems and databases | always on | always on |
 | `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `account` | project log sink by `account`; grant its writer on the destination |
 | `required_tags` | resources carry these tags | `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
 
@@ -625,13 +635,16 @@ Each gets `context` and its own settings, as variables of the same names. Declar
 - Locked values arrive like any other setting.
 - **A wired setting** (`{from: "<use>.<output>"}`) takes another item's output. Its value is not
   known when the spec is checked, so any rule about it must also be a variable `validation` in the
-  module. Any setting can be wired unless locked, so give every rule a `validation`.
+  module. Any setting can be wired unless locked, so give every rule a `validation`. Only a whole setting
+  can be wired, not one entry of a list.
+- aws: a role that an app can name must not start with `factory`.
 - Every name in `outputs` must be an output of the module. Never output a secret.
 - aws: every IAM role an item creates carries the permissions boundary
   `factory-permissions-boundary`, or the creation is refused.
 - `kubernetes-service` stops at the cloud side: the cluster, the workload identity and its binding
   to the namespace and service account named by the settings `namespace` and `service_account`.
-  Objects inside the cluster are the app's job.
+  Objects inside the cluster are the app's job. The pipeline has no way in: a runner on the company
+  network does that, with an identity named in `deployers`.
 
 ## `item.yaml`
 
