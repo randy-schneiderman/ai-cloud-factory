@@ -6,7 +6,9 @@ handoff files that build the organization and tell each team where and how it ma
 
 **Status: early work, not proven in a live org.** This is the cloud-independent core: spec
 formats, defaults, checks, the handoff file, Terraform root files and the interview. It is tested
-offline only. None of the files it writes has been run through Terraform or against a cloud.
+offline only. The [catalog](https://github.com/randy-schneiderman/cloud-factory-catalog) holds the
+Terraform it runs. Its tests run the files written here through Terraform, with simulated clouds. Nothing
+has run against a real cloud.
 
 Licensed under [Apache 2.0](LICENSE).
 
@@ -14,15 +16,13 @@ Licensed under [Apache 2.0](LICENSE).
 
 These come in later plans:
 
-- the cloud modules: `foundation`, `account`, `boundary` and the example solutions and
-  blueprints, on every cloud. Until then there is no public catalog, and the root files have
-  nothing to run. [The contracts](docs/contracts.md) say what each module must do.
-- the pipelines that run these commands (plan 3). Two things wait for them:
+- the pipelines that run these commands (next release). Two things wait for them:
   - Nothing runs on a schedule, so an expired exception stays in force in the cloud until someone
     runs the commands again (see [below](#when-an-exception-ends-or-trust-changes)).
   - The pipeline check for guardrails marked `pipeline` does not exist, so until then such a
     guardrail is not enforced. A handoff marks each guardrail `cloud` or `pipeline`.
-- the examples and the guide for app agents
+- a proof in real test organizations. Each cloud's folder in the catalog lists what it must show
+- example app specs and the guide for app agents
 
 ## The four levels
 
@@ -192,8 +192,9 @@ one boundary carry its ID, so that no two boundaries share one.
 
 ### 3. Build the organization and a boundary
 
-**Without a catalog you have to stop here.** The commands above work today. Every command from
-here on reads approved items from a catalog, and there is no public one yet. To go on, you need:
+Every command from here on reads approved items from a catalog. The
+[public one](https://github.com/randy-schneiderman/cloud-factory-catalog) has them all. **None of it is
+proven in a real cloud yet**, so use a test organization. You need:
 
 - a git repository listed in `catalog.sources`, and a checkout of it
 - in it, every item of `catalog.approved` in the effective settings: its
@@ -243,7 +244,7 @@ sensitive is refused. So are the outputs of another boundary.
 
 Run `account`, `boundary` and `handoff` again for the boundary, apply the two roots and publish
 the handoff, whenever an exception for it is added, changed or removed or expires, or
-`iam.trusted` changes for its team. **No scheduled run does this yet; it comes with plan 3. Until
+`iam.trusted` changes for its team. **No scheduled run does this yet; it comes with the pipelines. Until
 someone does it, an expired exception stays in force in the cloud.** Meanwhile `app` refuses every
 app of that boundary, because the published handoff no longer matches the company spec.
 

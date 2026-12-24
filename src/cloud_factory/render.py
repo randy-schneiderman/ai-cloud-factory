@@ -26,6 +26,12 @@ _DEPLOY_WORKFLOW = ".github/workflows/app-deploy.yml"
 _ORG = ("root_id", "billing_id", "parent_id")
 _BACKENDS = {"aws": "s3", "azure": "azurerm", "gcp": "gcs"}
 _PROVIDERS = {"aws": "aws", "azure": "azurerm", "gcp": "google"}
+# The Azure services that the boundary module and the approved items use. Most are off in a new
+# subscription, and azurerm switches none on by itself. Doing so harms nothing and costs nothing.
+_AZURE_SERVICES = tuple(f"Microsoft.{name}" for name in (
+    "App", "CognitiveServices", "Compute", "ContainerRegistry", "ContainerService",
+    "DBforPostgreSQL", "Insights", "ManagedIdentity", "Network", "OperationalInsights",
+    "RecoveryServices", "Search", "Sql", "Storage", "Synapse"))
 # What every catalog item is told about the boundary it is used in.
 _CONTEXT = ("boundary", "naming", "tags", "network", "guardrails")
 
@@ -220,6 +226,9 @@ def render_account(company: dict, boundary: Boundary, place_ids: dict[str, str],
         "network": network_of(boundary),
     }
     provider = _provider(company["cloud"], company["factory_state"].get("region"), tags)
+    if company["cloud"] == "azure":
+        # Without this, destroying a subscription in Terraform cancels it.
+        provider["features"] = {"subscription": {"prevent_cancellation_on_destroy": True}}
     return _factory_root(company, "account", inputs, approved,
                          f"boundaries/{boundary.id}/account", provider,
                          ("cloud_id", "admin_role", "enforced_by"), boundary.id)
@@ -264,6 +273,8 @@ def render_boundary(company: dict, boundary: Boundary, account: dict,
     }
     provider = _provider(company["cloud"], boundary.region, tags, account["cloud_id"],
                          account.get("admin_role"))
+    if company["cloud"] == "azure":
+        provider["resource_providers_to_register"] = list(_AZURE_SERVICES)
     return _factory_root(company, "boundary", inputs, approved,
                          f"boundaries/{boundary.id}/contents", provider,
                          ("state", "deploy_identity"), boundary.id)

@@ -82,6 +82,15 @@
   },
   {
     "config": {
+      "name": "workloadidentity.googleapis.com",
+      "title": "workloadidentity.googleapis.com"
+    },
+    "name": "projects/111111111111/services/workloadidentity.googleapis.com",
+    "parent": "projects/111111111111",
+    "state": "ENABLED"
+  },
+  {
+    "config": {
       "name": "storage.googleapis.com",
       "title": "storage.googleapis.com"
     },

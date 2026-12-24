@@ -32,8 +32,8 @@
     "company": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^[a-z][a-z0-9]{1,11}$",
-      "x-message": "must be 2 to 12 lower-case letters or digits, starting with a letter"
+      "pattern": "^(?!factory)[a-z][a-z0-9]{1,11}$",
+      "x-message": "must be 2 to 12 lower-case letters or digits, starting with a letter and not with factory"
     },
     "cloud": {
       "enum": [

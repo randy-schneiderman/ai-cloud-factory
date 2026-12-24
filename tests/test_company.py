@@ -86,6 +86,12 @@ def test_missing_regions_reported(company_doc):
         effective_company(company_doc)
 
 
+def test_company_name_must_not_start_with_factory(company_doc):
+    # `factory-` begins the names of what the factory itself makes.
+    company_doc["company"] = "factoryco"
+    assert [problem for problem in problems(company_doc) if "not with factory" in problem]
+
+
 def test_version_must_match_running_factory(company_doc):
     company_doc["factory_version"] = "9.9.9"
     with pytest.raises(SpecError, match="factory_version"):

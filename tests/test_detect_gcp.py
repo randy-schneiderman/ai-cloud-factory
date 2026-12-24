@@ -21,7 +21,7 @@ SERVICES = ("gcloud", "services", "list")
 
 APIS = [f"{name}.googleapis.com" for name in (
     "orgpolicy", "cloudbilling", "cloudresourcemanager", "serviceusage", "iam", "logging", "sts",
-    "iamcredentials", "compute")]
+    "iamcredentials", "compute", "workloadidentity")]
 
 
 def sample(name):

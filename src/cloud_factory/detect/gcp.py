@@ -16,7 +16,7 @@ READ_ONLY = (ORGANIZATIONS, FOLDERS, PROJECTS, BILLING, POLICIES, SERVICES)
 # The APIs of first-time setup, in docs/contracts.md.
 _APIS = tuple(f"{name}.googleapis.com" for name in (
     "orgpolicy", "cloudbilling", "cloudresourcemanager", "serviceusage", "iam", "logging", "sts",
-    "iamcredentials", "compute"))
+    "iamcredentials", "compute", "workloadidentity"))
 
 # Google makes this folder itself, for the projects behind Apps Script.
 _SYSTEM_FOLDER = "system-gsuite"
