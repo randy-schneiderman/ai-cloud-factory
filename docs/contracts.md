@@ -96,8 +96,15 @@ The company does this by hand, for both starting points, before the first run.
   `workloadidentity` for the project's Cloud Run service agent.
 - gcp: the applying identity also needs `workloadidentity.serviceAgents.create` and, on the
   organization, `roles/iam.denyAdmin`: `boundary` makes a deny policy.
-- azure: the applying identity needs `Microsoft.Authorization/policyExemptions/write` and
-  `policyAssignments/exempt/action`, to let something [protected](#rules) be deleted.
+- azure: the applying identity creates subscriptions in the billing scope. On the factory's management groups
+  it moves subscriptions, writes and assigns policies, gives roles and writes diagnostic settings. On each
+  subscription it is `Owner`, or may write role definitions, role assignments and locks.
+- azure: decide who in the platform team may let something [protected](#rules) be deleted. They need
+  `Microsoft.Authorization/policyExemptions/write` and `policyAssignments/exempt/action`, which nobody
+  has by default. Give them for the time of one removal.
+- azure: plan for the limits. Each boundary puts three policy definitions in its place's management group,
+  which holds 500: about 166 boundaries for each place. Each makes three custom roles, and a tenant holds
+  5,000: about 1,600 boundaries.
 
 The aws policy types and the gcp APIs come from the providers' documentation and are not yet
 proven live.
@@ -347,6 +354,11 @@ them roles. It can read and write state objects. It **cannot change**:
 
 Nor can it grant a workload identity a role that could change any of these.
 
+On azure there is one gap. Blob soft delete and the public static website are also set through the storage
+data API, which the lock on the state account does not cover. So the deploy identity, and an app it gives
+`Storage Blob Data Contributor` on the whole subscription, can change these two until the next `boundary`
+run. Versioning and container soft delete hold, and they keep the state recoverable.
+
 | Cloud | Usual mechanism | Author's choice |
 |---|---|---|
 | aws | broad role; explicit denies on its own role, `admin_role`, the GitHub OIDC provider, the state bucket's configuration and the permissions boundary, and on deleting the state bucket or old object versions (`s3:DeleteBucket`, `s3:DeleteObjectVersion`), repeated in the permissions boundary. The guardrail SCPs, which also protect the audit trail, are outside its reach. Shared subnets belong to the company's account, so it cannot change them | the exact policies |
@@ -411,7 +423,8 @@ The network team protects theirs with a read-only lock on their resource group, 
 identity cannot remove. That joining still works under that lock is not yet proven live.
 
 Without any lock on that group, the deploy identity could delete the group with the network in it.
-So the network team puts at least a delete lock on it.
+So the network team puts at least a delete lock on it. The cost: under any lock, a role given on a subnet there
+cannot be taken away, so removing an app that has the join role stops until the network team helps.
 
 #### Azure subnet join role
 
@@ -455,7 +468,7 @@ The roles the deploy identity may grant, listed in its condition, include at lea
 
 The condition also asks that the role goes to an app's identity (`principal_type` is
 `ServicePrincipal`), never to a person or a group. The one exception is `Storage Blob Data Reader`.
-So items always set `principal_type`. Not yet proven live.
+So items set `principal_type`, but for readers who may be a group. Not yet proven live.
 
 An item whose workload identity needs a role that is not on the list adds it to `boundary`'s list
 in the same change. Never add a role that could change anything the deploy identity
@@ -471,7 +484,7 @@ live.
 | Cloud | Required on the state storage | Does the state access include deleting objects? |
 |---|---|---|
 | aws | versioning; old versions kept at least 30 days | yes, for the lock file: `s3:DeleteObject`, which only adds a delete marker. Never `s3:DeleteObjectVersion` or `s3:DeleteBucket` |
-| azure | blob versioning, blob soft delete and container soft delete, 30 days; old versions kept at least 30 days | yes: blobs and containers, both recoverable. Never deleting blob versions for good |
+| azure | blob versioning, blob soft delete and container soft delete, 30 days; old versions kept at least 30 days | yes: blobs and containers, both recoverable. Never deleting blob versions for good. It can switch off blob soft delete, but not versioning |
 | gcp | versioning and a soft delete policy of 30 days | yes: `storage.objects.delete`, needed to overwrite state and to remove the lock. It covers noncurrent versions too, which soft delete keeps recoverable. Never `storage.buckets.update` or `storage.buckets.delete` |
 
 ## Network
@@ -492,7 +505,8 @@ The network team also provides:
 - on aws, private subnets in two zones with a way out, by NAT or VPC endpoints, but no route to an internet
   gateway and no public addresses given out. For clusters, also DNS resolution and host names in the VPC
 - on aws, a private DNS record for a service that has a `hostname`
-- on azure, a subnet delegated to `Microsoft.App/environments` for container items, and private
+- on azure, a subnet of `/27` or larger, delegated to `Microsoft.App/environments`, for each container item; for
+  AKS a subnet whose route table sends `0.0.0.0/0` to a firewall or gateway; and private
   DNS zones for private endpoints
 - on azure, the right to register a private endpoint in a DNS zone outside the boundary's
   subscription, granted to the deploy identity on that zone
@@ -516,7 +530,7 @@ access.
 
 Every role is read-only. **None reads stored data or Terraform state**: not files, rows, messages,
 secrets or query results. `reader` sees resources, logs and metrics, so an app that logs data shows it to
-its readers. `auditor` sees resources, on aws also environment variables and start-up scripts.
+its readers. On azure `Reader` may not open a container app's live log. `auditor` sees resources, on aws also environment variables and start-up scripts.
 `billing_reader` sees costs only.
 
 - aws: `ReadOnlyAccess` and `SecurityAudit` read more than that, so `account` adds a denial to both.
@@ -561,7 +575,7 @@ Until then such a guardrail is not enforced.**
 | `public_ip` | no public addresses | SCP denying public addresses, Elastic IPs, internet gateways and other public entry points; VPC Block Public Access by `boundary` | Azure Policy denying public IP addresses | org policies `compute.vmExternalIpAccess`, `sql.restrictPublicIp`, `compute.restrictLoadBalancerCreationForTypes`, `compute.restrictProtocolForwardingCreationForTypes`, `run.allowedIngress` |
 | `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy; no public snapshots or images, by `boundary` | Azure Policy denying public blob access. Still `pipeline`: a static website can be switched on where Azure Policy does not see it | org policy `storage.publicAccessPrevention` |
 | `identity_keys` | no long-lived identity keys | SCP denying users, access keys, console passwords, service-specific credentials and signing certificates | Azure Policy denying storage shared key access | org policies `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload`, `storage.restrictAuthTypes` (HMAC keys) |
-| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes, file systems and databases | always on | always on |
+| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes, file systems and databases | always on for what is stored. A VM host's cache of a disk is not, in 0.1.0 | always on |
 | `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `account` | project log sink by `account`; grant its writer on the destination |
 | `required_tags` | resources carry these tags | `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
 
