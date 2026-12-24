@@ -468,6 +468,22 @@ def test_boundary_with_local_logs_gets_no_destination(company, boundaries, appro
     assert doc["module"]["boundary"]["log_destination"] is None
 
 
+def test_azure_account_root_never_cancels_a_subscription(render_kind):
+    provider = render_kind("azure", "account")["provider"]["azurerm"]
+    assert provider["features"] == {"subscription": {"prevent_cancellation_on_destroy": True}}
+
+
+def test_azure_services_are_switched_on_by_the_boundary_root_only(render_kind, render_cloud):
+    boundary = render_kind("azure", "boundary")["provider"]["azurerm"]
+    services = boundary["resource_providers_to_register"]
+    assert {"Microsoft.Storage", "Microsoft.ManagedIdentity", "Microsoft.App",
+            "Microsoft.Network"} <= set(services)
+    assert services == sorted(set(services))
+    for doc in (render_kind("azure", "foundation"), render_kind("azure", "account"),
+                render_cloud("azure")):
+        assert "resource_providers_to_register" not in doc["provider"]["azurerm"]
+
+
 @pytest.mark.parametrize("kind", ["foundation", "account", "boundary", "app"])
 def test_azure_never_signs_in_to_storage_with_shared_keys(kind, render_kind, render_cloud):
     doc = render_cloud("azure") if kind == "app" else render_kind("azure", kind)

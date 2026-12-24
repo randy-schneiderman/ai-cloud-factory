@@ -38,13 +38,20 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
   `.tf`, `.tf.json` and override file it finds in the folder, so any other file there could change
   what runs. An app root never runs in the team's own folder, where the team could add Terraform.
 - One provider is configured: `azurerm`, `aws` or `google`.
-- A module may use that provider, `random` and `time`. Nothing else.
+- A module may use that provider, `random`, `time` and Terraform's built-in `terraform_data`. Nothing
+  else.
 - A module declares `required_providers` with its version limits. The root sets none.
 - A module has no `provider` or `backend` block.
 - The azurerm block sets `storage_use_azuread = true`: with `identity_keys` denied, storage
   accounts refuse shared keys, so the provider reaches them with Entra ID. Whoever manages blobs
   or queues needs a data role: the deploy identity's two are granted by `boundary` (see
   [Azure data roles](#azure-data-roles)).
+- azure: the account root sets `features.subscription.prevent_cancellation_on_destroy`, so that
+  destroying a subscription in Terraform does not cancel it.
+- azure: the boundary root switches on the services that `boundary` and the approved items use
+  (`resource_providers_to_register`). The provider does it in a plan too, so the planning identity
+  needs `*/register/action` as well. Nothing is registered in the account root, which has no
+  subscription yet, nor in an app root. Not yet proven live.
 - aws and gcp apply the tags through `default_tags` and `default_labels`. azurerm has no such
   setting: azure modules set `tags` on each resource explicitly, and `location` from the
   boundary's `region`.
@@ -73,14 +80,21 @@ The company does this by hand, for both starting points, before the first run.
 - The factory's state bucket.
 - The storage behind `audit_log_destination`, when audit logs are central. On aws its bucket
   policy lets CloudTrail write from the organization's accounts.
+- aws: a company SCP that limits regions, above the factory's places, must exempt the role
+  `FactoryAdmin`. `boundary` sets regional defaults in every region that is on by default.
 - aws: enable, on the organization root, the policy types that `account` and `foundation` attach:
   `SERVICE_CONTROL_POLICY` and `S3_POLICY`.
 - gcp: in the project the factory's identity runs from, enable these APIs:
   `orgpolicy.googleapis.com`, `cloudbilling.googleapis.com`,
   `cloudresourcemanager.googleapis.com`, `serviceusage.googleapis.com`, `iam.googleapis.com`,
-  `logging.googleapis.com`, `sts.googleapis.com`, `iamcredentials.googleapis.com` and
-  `compute.googleapis.com`. Keyless sign-in needs `sts` and `iamcredentials`; attaching projects
-  to a Shared VPC needs `compute`.
+  `logging.googleapis.com`, `sts.googleapis.com`, `iamcredentials.googleapis.com`,
+  `compute.googleapis.com` and `workloadidentity.googleapis.com`. Keyless sign-in needs `sts` and
+  `iamcredentials`; attaching projects to a Shared VPC needs `compute`; `account` asks
+  `workloadidentity` for the project's Cloud Run service agent.
+- gcp: the applying identity also needs `workloadidentity.serviceAgents.create` and, on the
+  organization, `roles/iam.denyAdmin`: `boundary` makes a deny policy.
+- azure: the applying identity needs `Microsoft.Authorization/policyExemptions/write` and
+  `policyAssignments/exempt/action`, to let something [protected](#rules) be deleted.
 
 The aws policy types and the gcp APIs come from the providers' documentation and are not yet
 proven live.
@@ -136,12 +150,25 @@ guardrail or permission differs, in either direction, it refuses every app of th
 the platform team publishes the handoff again. That stops new changes by the team. It takes
 nothing back in the cloud.
 
+- **Publish a handoff only after both applies succeeded.** Terraform keeps the last good outputs after
+  a failed apply, so they can claim what is not there. The pipeline of plan 3 must check this.
+- On azure a change of `deploy_subject`, as each release of the deploy workflow brings, takes the
+  deploy identity's role away while it runs. Deploys fail until the `boundary` apply has succeeded.
+  The job that applies it needs 30 minutes or more. It applies a new `deploy_subject` only after the
+  last boundary apply succeeded, and first looks for a role assignment `factory-deploy-<boundary.id>`
+  that is not in the state, deletes it and waits ten minutes.
+
 ## Rules
 
 - **People get read-only access.** `account` grants it, to the groups in `access`. No person gets
   write access.
-- **An account is protected from being destroyed.** `account` sets this on the subscription,
-  account or project it creates.
+- **An account is protected from being destroyed.** `account` sets `prevent_destroy` on the
+  subscription, account or project it creates, and `foundation` on every place. So **0.1.0 cannot
+  rename or remove a place**: Terraform refuses the run.
+- **What holds data is protected.** An item sets `prevent_destroy` or the cloud's own deletion
+  protection on databases, storage, machines and clusters. On azure, `account` also refuses their
+  deletion by policy. The platform team lifts it with an exemption that expires. Ending a boundary
+  needs that too.
 - **With `starting_point: existing`, `foundation` creates only below `org.parent_id`.** It reads
   the rest of the organization and changes nothing there.
 - **Nothing creates a network.** The company owns it. Modules only use it.
@@ -163,7 +190,9 @@ nothing back in the cloud.
 #### Depth of the hierarchy
 
 A path is at most five levels deep, such as `a/b/c/d/e`, on every cloud, so that a tree can be
-reused. aws nests at most five levels of OUs. So on aws with `starting_point: existing` the limit
+reused. azure allows six levels below the tenant's root group: with `existing`, `org.parent_id` must
+be at the first level for a tree of five. Nothing checks that before the apply. aws nests at most
+five levels of OUs. So on aws with `starting_point: existing` the limit
 is four: `org.parent_id` already uses at least one. The company spec is rejected otherwise.
 
 #### `foundation` outputs
@@ -171,6 +200,15 @@ is four: `org.parent_id` already uses at least one. The company spec is rejected
 | Output | Type | Meaning | Example |
 |---|---|---|---|
 | `place_ids` | map(string) | one entry for every path in `hierarchy`: path to the provider's ID, as `account` of the same cloud expects it | `{"workloads/prod" = "ou-ab12-11111111"}` |
+
+#### `policies`
+
+- aws: a place takes at most nine policies: AWS allows ten, and its own `FullAWSAccess` is one.
+  `account` keeps its guardrail policy within 8,000 characters.
+- azure: `document` may have no effect that needs an identity, such as `deployIfNotExists` or
+  `modify`, and no parameter without a default. Assign those outside the factory.
+- gcp: a policy that `account` sets on the project replaces one for the same constraint from
+  above. The exceptions are the two lists that only deny, which are merged with it.
 
 ### `account`
 
@@ -190,7 +228,7 @@ is four: `org.parent_id` already uses at least one. The company spec is rejected
 |---|---|---|---|
 | `cloud_id` | string, not empty | subscription ID, account ID or project ID | `"111122223333"` |
 | `admin_role` | string or `null` | aws: full ARN of the role the factory assumes to fill the account. azure and gcp: `null` | `"arn:aws:iam::111122223333:role/FactoryAdmin"` |
-| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only the pipeline's check does, [which does not exist yet](#guardrails)). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline` | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
+| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only the pipeline's check does, [which does not exist yet](#guardrails)). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline`. After an exception ends, the old answer stays until the root is applied again | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
 
 ### `boundary`
 
@@ -311,6 +349,10 @@ Nor can it grant a workload identity a role that could change any of these.
 | azure | a custom role on the subscription (never plain `Contributor`), with the exclusions below; `Role Based Access Control Administrator` with a condition that allows only listed roles and bars its own principal; `Storage Blob Data Contributor` and `Storage Queue Data Contributor` on the subscription | how to stop it changing the identity, its federated credential and the storage account, versioning and soft delete included. A read-only lock on their resource group does it, but must be lifted to update them |
 | gcp | leave to enable APIs (see [APIs on gcp](#apis-on-gcp)); named admin roles, none of which can change log sinks or grant one that can, never `roles/owner` or `roles/editor`; a condition limiting the roles it may grant; on the host project only use of the subnets, so firewall rules stay with the company | how to stop it changing its own service account, the workload identity pool and the state bucket, such as an IAM deny policy. It gets no permission to update or delete the state bucket |
 
+- gcp: `boundary` makes two custom roles. `factoryEndpointUser`, for the deploy identity, holds the few
+  Service Directory permissions that Private Service Connect needs. `factoryModelUser`, which items
+  grant to apps, may only call models. Never grant `roles/aiplatform.user`: it starts jobs that run
+  as Google's own service agent.
 - aws: `boundary` creates the permissions boundary policy `factory-permissions-boundary`. The
   deploy identity may only create roles that carry it, and solutions and blueprints attach it, by
   that name, to every role they create.
@@ -338,6 +380,15 @@ A new project has most APIs switched off. Each API is enabled by whoever needs i
 - The deploy identity may enable APIs (`serviceusage.services.enable`).
 - This list comes from Google's documentation and is not yet proven live.
 
+#### Grantable roles on gcp
+
+The deploy identity may grant these on the project, and no other: `roles/cloudsql.client`,
+`roles/cloudsql.instanceUser`, `factoryModelUser`, `roles/bigquery.dataEditor`,
+`roles/bigquery.jobUser`, `roles/logging.logWriter`, `roles/monitoring.metricWriter`,
+`roles/container.defaultNodeServiceAccount` and `roles/container.developer`. Never add one that
+reads storage: on the project it would read the state too. An item grants such a role on its own
+bucket.
+
 #### Azure custom role exclusions
 
 The role's `not_actions` hold at least:
@@ -354,6 +405,9 @@ The role's `not_actions` hold at least:
 Azure roles cannot tell who created a security group, so `networkSecurityGroups` stays allowed.
 The network team protects theirs with a read-only lock on their resource group, which the
 identity cannot remove. That joining still works under that lock is not yet proven live.
+
+Without any lock on that group, the deploy identity could delete the group with the network in it.
+So the network team puts at least a delete lock on it.
 
 #### Azure subnet join role
 
@@ -422,7 +476,12 @@ The network team also provides:
 
 - on azure, a subnet delegated to `Microsoft.App/environments` for container items, and private
   DNS zones for private endpoints
-- on gcp, for a GKE subnet, two secondary ranges, one for pods and one for services
+- on azure, the right to register a private endpoint in a DNS zone outside the boundary's
+  subscription, granted to the deploy identity on that zone
+- on gcp, for a GKE subnet, two secondary ranges, one for pods and one for services, and the GKE API
+  on the host project
+- on gcp, Private Google Access on the subnets, and private DNS for the Google APIs and the
+  `run.app` names that apps use
 
 An azure item with a private endpoint receives the zones' resource IDs through its setting
 `private_dns_zones`, a map of zone name to ID, default `{}`. It is left empty when the company's
@@ -437,13 +496,19 @@ These network needs come from the providers' documentation and are not yet prove
 above it. `group_id` is the cloud's own ID, from `iam.groups`. `iam.trusted` grants no cloud
 access.
 
-Every role is read-only.
+Every role is read-only. **None reads stored data or Terraform state**: not files, rows, messages,
+secrets or query results. All of them may see resources, and `reader` sees logs and metrics too, so an
+app that logs data shows it to its readers.
+
+- aws: `ReadOnlyAccess` and `SecurityAudit` read more than that, so `account` adds a denial to both.
+- gcp: Google gives project viewers access to each new bucket through two legacy roles. `boundary` and
+  `object-store` empty them, with the one kind of `*_iam_binding` that is allowed.
 
 | Role | aws | azure | gcp |
 |---|---|---|---|
 | `reader` | permission set with `ReadOnlyAccess` | `Reader` | `roles/viewer` |
 | `auditor` | permission set with `SecurityAudit` | `Security Reader` | `roles/iam.securityReviewer` |
-| `billing_reader` | permission set with `AWSBillingReadOnlyAccess` | `Cost Management Reader` | a custom role with `billing.resourceCosts.get` |
+| `billing_reader` | permission set with `AWSBillingReadOnlyAccess` | `Cost Management Reader` | a custom role with `billing.resourceCosts.get` and `resourcemanager.projects.get` |
 
 - aws: access is given through IAM Identity Center, which is regional, so `factory_state.region`
   must be its home region. Permission set names are shared by the whole instance and at most 32
@@ -472,14 +537,16 @@ Until then such a guardrail is not enforced.**
 | Guardrail | Meaning | aws | azure | gcp |
 |---|---|---|---|---|
 | `allowed_regions` | resources only in these regions | SCP on `aws:RequestedRegion`, global services left out | Azure Policy on locations | org policy `gcp.resourceLocations` |
-| `public_ip` | no public addresses | SCP denying public addresses on instances and Elastic IPs | Azure Policy denying public IP addresses | org policies `compute.vmExternalIpAccess`, `sql.restrictPublicIp` |
-| `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy | Azure Policy denying public blob access | org policy `storage.publicAccessPrevention` |
-| `identity_keys` | no long-lived identity keys | SCP denying `iam:CreateUser` and `iam:CreateAccessKey` | Azure Policy denying storage shared key access | org policy `iam.disableServiceAccountKeyCreation` |
+| `public_ip` | no public addresses | SCP denying public addresses, Elastic IPs, internet gateways and other public entry points; VPC Block Public Access by `boundary` | Azure Policy denying public IP addresses | org policies `compute.vmExternalIpAccess`, `sql.restrictPublicIp`, `compute.restrictLoadBalancerCreationForTypes`, `compute.restrictProtocolForwardingCreationForTypes`, `run.allowedIngress` |
+| `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy | Azure Policy denying public blob access. Still `pipeline`: a static website can be switched on where Azure Policy does not see it | org policy `storage.publicAccessPrevention` |
+| `identity_keys` | no long-lived identity keys | SCP denying `iam:CreateUser` and `iam:CreateAccessKey` | Azure Policy denying storage shared key access | org policies `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload`, `storage.restrictAuthTypes` (HMAC keys) |
 | `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes and databases | always on | always on |
 | `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `account` | project log sink by `account`; grant its writer on the destination |
 | `required_tags` | resources carry these tags | `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
 
 - `account` attaches each control to the one account, subscription or project.
+- `public_ip = denied` also stops public load balancers and public endpoints of serverless services.
+  So a public website needs an exception for its boundary.
 - A value of `allowed`, `optional` or `local` applies nothing.
 - aws: the guardrail SCP also denies `organizations:LeaveOrganization`, whatever the values are,
   since leaving would drop every guardrail.

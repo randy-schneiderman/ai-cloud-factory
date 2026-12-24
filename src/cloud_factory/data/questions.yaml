@@ -177,7 +177,9 @@ questions:
   - id: public_ip
     topic: security
     ask: "May resources have public IP addresses? Answer denied or allowed."
-    why: Denied keeps services on the company network.
+    why: >-
+      Denied keeps services on the company network. A public website needs an exception for its
+      boundary: public load balancers are denied too.
     writes: guardrails.public_ip
 
   - id: public_storage
@@ -219,7 +221,7 @@ questions:
     topic: naming
     ask: >-
       What short name should stand for the company in resource names? 2 to 12 lower-case letters
-      or digits, starting with a letter, such as acme.
+      or digits, starting with a letter and not with factory, such as acme.
     why: It begins the name of every boundary and resource by default.
     writes: company
 
