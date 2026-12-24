@@ -321,3 +321,14 @@ The owner approved the earlier text. These statements changed since, each for th
 - **Section 6.3:** the factory's state is in storage made during first-time setup, because it must exist before there is any boundary.
 - **Section 6.4:** the sample handoff now matches `handoff.v1.json`, because the format was settled after the sample was written.
 - **Section 6.4:** each offered item also has `notes` and `outputs`, because a team's agent plans from the handoff and could not otherwise know how to use an item or what it gives back.
+
+## 13. Pipelines
+
+Decided by the owner on 2026-12-24, before planning the pipelines:
+
+- **Approval:** an approved merge to the company repo's main branch is the approval. A run stops for a second approved pull request when a Terraform plan would delete or replace anything.
+- **Expired exceptions:** the platform team is warned 14 days ahead. After the expiry date the nightly run puts the guardrail back.
+- **Deploying to prod:** the team decides, by merging. The factory's checks come first. The platform team does not approve deploys.
+- **Later release:** renaming or removing a place in the hierarchy, and retiring a boundary.
+
+These replace what sections 6.3 and 9 say about the same: `boundary` is not planned in a pull request, because on AWS that plan signs in as the account's administrator. How it is built is in [the plan](../plans/2026-12-24-pipelines.md).
