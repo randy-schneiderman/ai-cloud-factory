@@ -174,6 +174,12 @@ def test_handoff_is_complete(handoff_doc, field):
     assert problems(handoff_doc, "handoff") == [f"{field}: is required but missing"]
 
 
+@pytest.mark.parametrize("field", ["notes", "outputs"])
+def test_handoff_catalog_entry_is_complete(handoff_doc, field):
+    del handoff_doc["catalog"][0][field]
+    assert problems(handoff_doc, "handoff") == [f"catalog[0].{field}: is required but missing"]
+
+
 def test_handoff_network_may_be_null(handoff_doc):
     handoff_doc["network"] = None
     validate(handoff_doc, "handoff")

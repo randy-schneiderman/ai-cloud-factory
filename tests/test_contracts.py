@@ -157,7 +157,8 @@ def test_context_table_is_the_rendered_context(cloud, render_cloud):
 
 def test_item_field_table_is_the_item_schema():
     item = schema("catalog-item")
-    assert set(first_column("Fields")) == set(item["properties"]) == set(item["required"])
+    assert set(first_column("Fields")) == set(item["properties"])
+    assert set(item["properties"]) - set(item["required"]) == {"notes"}
 
 
 @pytest.mark.parametrize("heading,shape", [

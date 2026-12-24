@@ -191,6 +191,7 @@ def approved():
                        "allowed_client": text},
                       version="1.2.0", fits="A container API with a managed Postgres database",
                       needs_network=True, outputs=("database_host",),
+                      notes=("Read the database password from its secret.",),
                       locked={"backup_days": 30}),
         _catalog_item("vm-backup", "solution", {"database_host": text},
                       needs_network=True, outputs=("instance_id",)),

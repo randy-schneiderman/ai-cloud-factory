@@ -174,6 +174,8 @@ catalog:
     version: 1.0.0
     fits: Storage and a warehouse for incoming data
     needs_network: true
+    notes: []
+    outputs: [bucket_name]
     locked: {}
     settings_schema:
       type: object
@@ -184,6 +186,8 @@ catalog:
     version: 1.2.0
     fits: A container API with a managed Postgres database
     needs_network: true
+    notes: ["Read the database password from its secret each time you connect; it changes every 7 days."]
+    outputs: [url, database_host]
     locked: { backup_days: 30 }
     settings_schema:
       type: object
@@ -316,3 +320,4 @@ The owner approved the earlier text. These statements changed since, each for th
 - **Section 6.3:** Azure networks take two steps and live in the subscription, because a VM's network interface must be in the same subscription as its network.
 - **Section 6.3:** the factory's state is in storage made during first-time setup, because it must exist before there is any boundary.
 - **Section 6.4:** the sample handoff now matches `handoff.v1.json`, because the format was settled after the sample was written.
+- **Section 6.4:** each offered item also has `notes` and `outputs`, because a team's agent plans from the handoff and could not otherwise know how to use an item or what it gives back.

@@ -69,6 +69,7 @@ class CatalogItem:
     outputs: tuple[str, ...]
     settings: dict
     locked: dict
+    notes: tuple[str, ...] = ()  # what a team must know that the settings do not say
 
 
 # ---- rules for one item.yaml, shared by load_item and check_catalog ----
@@ -262,7 +263,7 @@ def load_item(clone: Path, source_url: str, item: str, version: str) -> CatalogI
         item=item, tier=doc["tier"], version=version, path=found[0].removesuffix("/item.yaml"),
         fits=doc["fits"], source_url=source_url, needs_network=doc["needs_network"],
         outputs=tuple(doc["outputs"]), settings=doc["settings"],
-        locked={})
+        locked={}, notes=tuple(doc.get("notes", ())))
 
 
 # ---- the company's approved items ----

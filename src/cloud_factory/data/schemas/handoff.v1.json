@@ -329,6 +329,8 @@
           "version",
           "fits",
           "needs_network",
+          "notes",
+          "outputs",
           "locked",
           "settings_schema"
         ],
@@ -358,6 +360,22 @@
           },
           "needs_network": {
             "type": "boolean"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
           },
           "locked": {
             "type": "object"

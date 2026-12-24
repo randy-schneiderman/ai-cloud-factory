@@ -6,6 +6,7 @@ fits: A container API with a managed Postgres database
 needs_network: true
 uses: [aws/container-service@1.0.0, aws/postgres@2.1.0]
 outputs: [url, database_host]
+notes: ["Read the database password from its secret each time you connect; it changes every 7 days."]
 settings:
   type: object
   additionalProperties: false
