@@ -16,12 +16,12 @@ Licensed under [Apache 2.0](LICENSE).
 
 These come in later plans:
 
-- the pipelines that run these commands (plan 3). Two things wait for them:
+- the pipelines that run these commands (next release). Two things wait for them:
   - Nothing runs on a schedule, so an expired exception stays in force in the cloud until someone
     runs the commands again (see [below](#when-an-exception-ends-or-trust-changes)).
   - The pipeline check for guardrails marked `pipeline` does not exist, so until then such a
     guardrail is not enforced. A handoff marks each guardrail `cloud` or `pipeline`.
-- a proof in real test organizations (plan 4). Each cloud's folder in the catalog lists what it must show
+- a proof in real test organizations. Each cloud's folder in the catalog lists what it must show
 - example app specs and the guide for app agents
 
 ## The four levels
@@ -244,7 +244,7 @@ sensitive is refused. So are the outputs of another boundary.
 
 Run `account`, `boundary` and `handoff` again for the boundary, apply the two roots and publish
 the handoff, whenever an exception for it is added, changed or removed or expires, or
-`iam.trusted` changes for its team. **No scheduled run does this yet; it comes with plan 3. Until
+`iam.trusted` changes for its team. **No scheduled run does this yet; it comes with the pipelines. Until
 someone does it, an expired exception stays in force in the cloud.** Meanwhile `app` refuses every
 app of that boundary, because the published handoff no longer matches the company spec.
 

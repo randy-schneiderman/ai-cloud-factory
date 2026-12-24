@@ -91,14 +91,9 @@ The company does this by hand, for both starting points, before the first run.
   `orgpolicy.googleapis.com`, `cloudbilling.googleapis.com`,
   `cloudresourcemanager.googleapis.com`, `serviceusage.googleapis.com`, `iam.googleapis.com`,
   `logging.googleapis.com`, `sts.googleapis.com`, `iamcredentials.googleapis.com`,
-  `compute.googleapis.com` and `workloadidentity.googleapis.com`. Keyless sign-in needs `sts` and
+  `storage.googleapis.com`, `compute.googleapis.com` and `workloadidentity.googleapis.com`. Keyless sign-in needs `sts` and
   `iamcredentials`; attaching projects to a Shared VPC needs `compute`; `account` asks
   `workloadidentity` for the project's Cloud Run service agent.
-- gcp: the applying identity also needs `workloadidentity.serviceAgents.create` and, on the
-  organization, `roles/iam.denyAdmin`: `boundary` makes a deny policy.
-- azure: the applying identity creates subscriptions in the billing scope. On the factory's management groups
-  it moves subscriptions, writes and assigns policies, gives roles and writes diagnostic settings. On each
-  subscription it is `Owner`, or may write role definitions, role assignments and locks.
 - azure: decide who in the platform team may let something [protected](#rules) be deleted. They need
   `Microsoft.Authorization/policyExemptions/write` and `policyAssignments/exempt/action`, which nobody
   has by default. Give them for the time of one removal.
@@ -113,12 +108,28 @@ proven live.
 
 It has the largest blast radius in the design.
 
-- Two separate identities: one for planning, which is read-only, and one for applying.
+- Two separate identities, one for planning and one for applying. What each needs is
+  [below](#what-the-identity-needs).
+- The planning identity is read-only, with two exceptions. **On aws a plan of `boundary` signs in as
+  `FactoryAdmin`, the administrator of that account.** So ask for approval before that plan runs, and never run
+  it for a change that nobody has read. On azure it needs `*/register/action`.
 - Applying works only from the protected main branch of the company repo, after platform
   approval.
 - Rights are limited to the factory's branch where the cloud allows it. aws creates accounts at
   organization level, so that right cannot be limited to a branch.
 - Agents never hold it.
+
+#### What the identity needs
+
+These lists come from what `foundation`, `account` and `boundary` manage. The gcp role names are from memory.
+Nothing here is proven live. The planning identity needs to read the same things. Both read and write the
+factory's own state.
+
+| Cloud | The applying identity |
+|---|---|
+| aws | runs in the organization's management account, which alone can make accounts. In AWS Organizations: make OUs, accounts and policies, and attach policies. In IAM Identity Center: permission sets with their policies, and account assignments. `sts:AssumeRole` on `arn:aws:iam::*:role/FactoryAdmin`, which AWS makes in each new account and which trusts the management account. So whoever may assume that role from there administers every account |
+| azure | makes subscriptions in the billing scope. On the factory's management groups: makes groups, moves subscriptions, writes and assigns policies, gives roles. On each subscription: `Owner`, or resource groups, storage, managed identities, role definitions, role assignments, locks and diagnostic settings. It may write diagnostic settings to the storage account in `audit_log_destination` |
+| gcp | on the factory's top folder, or on the organization where Google allows the role only there: makes folders and projects (`roles/resourcemanager.folderAdmin`, `roles/resourcemanager.projectCreator`), sets organization policies (`roles/orgpolicy.policyAdmin`), deny policies (`roles/iam.denyAdmin`) and Shared VPC (`roles/compute.xpnAdmin`), and `workloadidentity.serviceAgents.create`. On the billing account: `roles/billing.user`. On the bucket in `audit_log_destination`: `storage.buckets.getIamPolicy` and `setIamPolicy`. On each Shared VPC host project: gives roles on the project and on its subnets. It owns the projects it makes |
 
 ## Why `account` and `boundary` are separate
 
@@ -152,7 +163,7 @@ two roots applied, when:
 - an exception for it is added, changed or removed, or passes its expiry date
 - `iam.trusted` changes for its team
 
-**No scheduled run does this yet; it comes with plan 3.** Until someone does it, an expired
+**No scheduled run does this yet; it comes with the pipelines, in a later release.** Until someone does it, an expired
 exception stays in force in the cloud.
 
 `app` compares the published handoff with the current company spec, by today's date in UTC. If a
@@ -161,7 +172,7 @@ the platform team publishes the handoff again. That stops new changes by the tea
 nothing back in the cloud.
 
 - **Publish a handoff only after both applies succeeded.** Terraform keeps the last good outputs after
-  a failed apply, so they can claim what is not there. The pipeline of plan 3 must check this.
+  a failed apply, so they can claim what is not there. The pipelines of a later release must check this.
 - On azure a change of `deploy_subject`, as each release of the deploy workflow brings, takes the
   deploy identity's role away while it runs. Deploys fail until the `boundary` apply has succeeded.
   The job that applies it needs 30 minutes or more. It applies a new `deploy_subject` only after the
@@ -229,7 +240,7 @@ is four: `org.parent_id` already uses at least one. The company spec is rejected
 | `access` | list of `{group_id, role}` | who may read the boundary. See [Access](#access) | no | `[{group_id = "906790d2-0000-0000-0000-000000000002", role = "reader"}]` |
 | `org` | object `{root_id, billing_id, parent_id}` | as in `foundation` | no | `{root_id = "r-ab12", billing_id = "111122223333"}` |
 | `guardrails` | object | plain values, this boundary's exceptions already applied. See [Guardrails](#guardrails) | no | `{public_ip = "denied", ...}` |
-| `log_destination` | string | where the boundary's audit logs go: `org.audit_log_destination`. Used on azure and gcp. See [Audit logs](#audit-logs) | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
+| `log_destination` | string | where the boundary's audit logs go: `org.audit_log_destination`. Used on gcp. See [Audit logs](#audit-logs) | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
 | `tags` | map(string) | company tags plus `app`, `owner`, `environment`, `cost_center` | no | `{app = "orders", owner = "team-orders", ...}` |
 | `network` | object `{id, subnets}` | the network the request named. See [Network](#network) | yes | `{id = "vpc-0abc", subnets = ["subnet-0abc"]}` |
 
@@ -248,7 +259,7 @@ is four: `org.parent_id` already uses at least one. The company spec is rejected
 | `boundary` | object of strings | `id`, `app`, `env`, `region`, `place`, `cloud_id` (from `account`) | no | `{id = "acme-orders-dev", ..., cloud_id = "111122223333"}` |
 | `deploy_subject` | string | the one token subject the deploy identity trusts. See [Deploy identity](#deploy-identity) | no | `"repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"` |
 | `guardrails` | object | as in `account` | no | `{public_ip = "denied", ...}` |
-| `log_destination` | string | as in `account`. Used on aws only: azure and gcp declare it and ignore it | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
+| `log_destination` | string | as in `account`. Used on aws and azure: gcp declares it and ignores it | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
 | `tags` | map(string) | as in `account` | no | `{app = "orders", ...}` |
 | `network` | object `{id, subnets}` | the boundary's network. `subnets` may be empty | yes | `{id = "vpc-0abc", subnets = ["subnet-0abc"]}` |
 | `state_bucket` | string | name of the team's state bucket (aws, gcp) or storage account (azure) | no | `"acme-orders-dev-tfstate"` |
@@ -549,12 +560,12 @@ its readers. On azure `Reader` may not open a container app's live log. `auditor
 
 ## Guardrails
 
-`account` applies all seven, to its one subscription, account or project. On aws `boundary` applies the
-part that is set inside the account: VPC Block Public Access, encryption of new volumes, no public
-snapshots or images, and the trail. `account` and
+`account` applies all seven, to its one subscription, account or project. `boundary` applies the
+part that is set inside: on aws VPC Block Public Access, encryption of new volumes, no public
+snapshots or images, and the trail; on azure the audit logs. `account` and
 `boundary` get plain values. A solution or blueprint gets each as `{value, enforced_by}`.
 
-**The pipeline check for guardrails marked `pipeline` does not exist yet; it comes with plan 3.
+**The pipeline check for guardrails marked `pipeline` does not exist yet; it comes with the pipelines, in a later release.
 Until then such a guardrail is not enforced.**
 
 | Guardrail | Value | Default |
@@ -576,7 +587,7 @@ Until then such a guardrail is not enforced.**
 | `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy; no public snapshots or images, by `boundary` | Azure Policy denying public blob access. Still `pipeline`: a static website can be switched on where Azure Policy does not see it | org policy `storage.publicAccessPrevention` |
 | `identity_keys` | no long-lived identity keys | SCP denying users, access keys, console passwords, service-specific credentials and signing certificates | Azure Policy denying storage shared key access | org policies `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload`, `storage.restrictAuthTypes` (HMAC keys) |
 | `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes, file systems and databases | always on for what is stored. A VM host's cache of a disk is not, in 0.1.0 | always on |
-| `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `account` | project log sink by `account`; grant its writer on the destination |
+| `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `boundary`, which the deploy identity cannot change | project log sink by `account`; grant its writer on the destination |
 | `required_tags` | resources carry these tags | `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
 
 - `account` attaches each control to the one account, subscription or project.
@@ -598,10 +609,13 @@ first-time setup, next to the factory's state bucket.
 | Cloud | `account` | `boundary` |
 |---|---|---|
 | aws | attaches an SCP that lets no one but `admin_role` stop, change or delete the trail named `factory-audit` | creates that trail inside the account, delivering to `log_destination` |
-| azure | sets up logging to `log_destination` | ignores the input |
+| azure | ignores the input | sets up logging to `log_destination` |
 | gcp | sets up logging to `log_destination` | ignores the input |
 
 - aws: `account` cannot create the trail, because it runs outside the new account.
+- azure: `account` cannot do it either: a new subscription has the service `Microsoft.Insights` switched off, and
+  the `boundary` root switches it on.
+- So on aws and azure nothing is sent until `boundary` has run, though `account` already reports `cloud`.
 - aws: the bucket's policy must let CloudTrail write from the organization's accounts. That is
   part of first-time setup.
 - With `local`, nothing is set up and `log_destination` is `null`.
