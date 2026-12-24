@@ -421,6 +421,12 @@ A workload identity that must join a subnet, such as a cluster's, gets this role
 - An item builds the name from `context.boundary.id` and looks it up with the scope
   `/subscriptions/<cloud_id>`, `<cloud_id>` being `context.boundary.cloud_id`.
 
+#### Azure search index role
+
+Also made by `boundary`, by the same rules: `factory-search-index-<boundary.id>`. It holds only reading,
+making and deleting the indexes of a search service, for an app that makes its own index. An item grants
+it on its own search service.
+
 #### Azure data roles
 
 - `boundary` grants the deploy identity `Storage Blob Data Contributor` and
@@ -435,7 +441,7 @@ A workload identity that must join a subnet, such as a cluster's, gets this role
 
 The roles the deploy identity may grant, listed in its condition, include at least:
 
-- `factory-subnet-join-<boundary.id>`
+- `factory-subnet-join-<boundary.id>`, `factory-search-index-<boundary.id>`
 - `Storage Blob Data Contributor`, `Storage Blob Data Reader`
 - `Storage Queue Data Contributor`, `Storage Queue Data Reader`,
   `Storage Queue Data Message Processor`, `Storage Queue Data Message Sender`
