@@ -1,0 +1,168 @@
+"""The files of the branch factory-published: handoffs, and what was tried and applied.
+
+Only files of a checkout are read and written here. Committing them is not.
+"""
+import hashlib
+import json
+import os
+import re
+import stat
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from ..errors import SpecError
+from ..schemas import CLOUDS
+
+# An ID becomes a file name, so nothing that could lead out of the folder.
+_ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_FIELDS = ("fingerprint", "at", "delivered", "attempt")
+
+
+def _is_at(text):
+    if not (isinstance(text, str) and _AT.fullmatch(text)):
+        return False
+    try:
+        datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return True
+
+
+def _is_hash(text):
+    return isinstance(text, str) and bool(_SHA256.fullmatch(text))
+
+
+def _fits(record):
+    return (isinstance(record, dict) and sorted(record) == sorted(_FIELDS)
+            and _is_hash(record["fingerprint"]) and _is_hash(record["attempt"])
+            and _is_at(record["at"]) and isinstance(record["delivered"], bool))
+
+
+class Records:
+    """A checkout of factory-published, for one cloud."""
+
+    def __init__(self, folder: Path, cloud: str):
+        if cloud not in CLOUDS:
+            raise SpecError([f"cloud: {cloud!r} is not one of {', '.join(CLOUDS)}"])
+        self.folder = Path(folder)
+        self.cloud = cloud
+
+    def applied(self, boundary_id: str) -> dict | None:
+        """The last success: fingerprint, at, delivered and the hash of its attempt."""
+        path = self._path("applied", boundary_id, ".json")
+        data = self._read(path)
+        if data is None:
+            return None
+        try:
+            record = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError):
+            record = None
+        if not _fits(record):
+            raise SpecError([f"{self._name(path)}: is not a record of an applied boundary"])
+        return record
+
+    def attempt(self, boundary_id: str) -> str | None:
+        """The boundary root last tried."""
+        path = self._path("attempts", boundary_id, ".tf.json")
+        data = self._read(path)
+        if data is None:
+            return None
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise SpecError([f"{self._name(path)}: is not a UTF-8 text file"]) from error
+
+    def write_attempt(self, boundary_id: str, root_text: str) -> None:
+        self._write(self._path("attempts", boundary_id, ".tf.json"), root_text)
+
+    def write_applied(self, boundary_id: str, fingerprint: str, handoff_text: str,
+                      at: str) -> None:
+        """Record a success, with its handoff not yet delivered."""
+        path = self._path("applied", boundary_id, ".json")
+        self._check(path)  # before the handoff is touched
+        handoff = self.handoff_path(boundary_id)
+        root = self.attempt(boundary_id)
+        if root is None:
+            raise SpecError([f"{self._name(path)}: there is no attempt that this finished"])
+        record = {"fingerprint": fingerprint, "at": at, "delivered": False,
+                  "attempt": hashlib.sha256(root.encode("utf-8")).hexdigest()}
+        if not _fits(record):
+            raise SpecError([f"{self._name(path)}: the fingerprint or the time is badly written"])
+        # The record comes last, so that no new record stands without its handoff.
+        self._write(handoff, handoff_text)
+        self._write_record(path, record)
+
+    def mark_delivered(self, boundary_id: str) -> None:
+        path = self._path("applied", boundary_id, ".json")
+        record = self.applied(boundary_id)
+        if record is None:
+            raise SpecError([f"{self._name(path)}: there is nothing applied to deliver"])
+        self._write_record(path, {**record, "delivered": True})
+
+    def handoff_path(self, boundary_id: str) -> Path:
+        path = self._path("handoffs", boundary_id, ".yaml")
+        self._check(path)
+        return path
+
+    # ---- files ----
+
+    def _path(self, kind, boundary_id, suffix):
+        if not (isinstance(boundary_id, str) and _ID.fullmatch(boundary_id)):
+            raise SpecError([f"boundary ID {boundary_id!r}: cannot be used as a file name"])
+        return self.folder / self.cloud / kind / f"{boundary_id}{suffix}"
+
+    def _name(self, path):
+        """The path as the branch has it, for messages."""
+        return path.relative_to(self.folder).as_posix()
+
+    def _check(self, path):
+        """Refuse a link, or anything else of the wrong kind, from the checkout down to `path`.
+
+        Returns whether `path` is there. A link could make a run read or overwrite any file.
+        """
+        steps = [*reversed(path.parents[:3]), path]
+        for step in steps:
+            try:
+                mode = os.lstat(step).st_mode
+            except FileNotFoundError:
+                return False
+            except OSError as error:
+                raise SpecError([f"{self._name(path)}: cannot be read "
+                                 f"({error.strerror})"]) from error
+            wanted = stat.S_ISREG if step is path else stat.S_ISDIR
+            if not wanted(mode):
+                found = ("a link" if stat.S_ISLNK(mode)
+                         else "not a file" if step is path else "not a folder")
+                where = "the checkout" if step == self.folder else self._name(step)
+                raise SpecError([f"{self._name(path)}: {where} is {found}"])
+        return True
+
+    def _read(self, path):
+        if not self._check(path):
+            return None
+        try:
+            return path.read_bytes()
+        except OSError as error:
+            raise SpecError([f"{self._name(path)}: cannot be read ({error.strerror})"]) from error
+
+    def _write_record(self, path, record):
+        self._write(path, json.dumps(record, indent=2) + "\n")
+
+    def _write(self, path, text):
+        """Write under another name first, so that no run ever finds half a file."""
+        self._check(path)
+        new = None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle, new = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".new")
+            with open(handle, "wb") as file:
+                file.write(text.encode("utf-8"))
+            os.replace(new, path)
+        except OSError as error:
+            if new is not None:
+                Path(new).unlink(missing_ok=True)
+            raise SpecError([f"{self._name(path)}: cannot be written "
+                             f"({error.strerror})"]) from error
