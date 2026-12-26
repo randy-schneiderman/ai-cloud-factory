@@ -13,6 +13,7 @@ from .errors import SpecError
 _FILES = {
     "company": "company", "effective": "company", "request": "request",
     "handoff": "handoff", "app": "app", "catalog-item": "catalog-item",
+    "approvals": "approvals",
 }
 CLOUDS = ("azure", "aws", "gcp")
 # The name of a catalog item. Match it in full.
@@ -33,6 +34,9 @@ def _pattern(validator, pattern, instance, schema):
 
 
 _Validator = validators.extend(Draft202012Validator, {"pattern": _pattern})
+# JSON Schema takes 14.0 for a whole number. An approval must name its state exactly.
+_ExactValidator = validators.extend(_Validator, type_checker=_Validator.TYPE_CHECKER.redefine(
+    "integer", lambda checker, value: type(value) is int))
 
 
 def _without_required(node):
@@ -68,7 +72,8 @@ def _validator(kind):
     schema = load_schema(_FILES[kind])
     if kind == "company":
         schema = _company_file_schema(schema)
-    return _Validator(schema, format_checker=FormatChecker(["date"]))
+    validator = _ExactValidator if kind == "approvals" else _Validator
+    return validator(schema, format_checker=FormatChecker(["date"]))
 
 
 def _join(parts):
@@ -165,7 +170,7 @@ def value_problems(value, schema: dict, path: list) -> list[str]:
 def validate(doc: dict, kind: str) -> None:
     """Raise SpecError listing every problem with `doc`.
 
-    `kind` is one of company, effective, request, handoff, app, catalog-item.
+    `kind` is one of company, effective, request, handoff, app, catalog-item, approvals.
     """
     if kind not in _FILES:
         raise ValueError(f"unknown kind of document: {kind}")
