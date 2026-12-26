@@ -28,8 +28,9 @@ def problems(doc):
 def test_defaults_for_each_cloud(cloud):
     defaults = load_defaults(cloud)
     approved = defaults.pop("catalog")["approved"]
-    assert approved == {f"{cloud}/{name}": {"source": "public", "version": "0.1.0"}
-                        for name in FACTORY_ITEMS + EXAMPLES}
+    newer = {"azure/boundary": "0.1.1", "gcp/boundary": "0.1.1"}
+    assert approved == {item: {"source": "public", "version": newer.get(item, "0.1.0")}
+                        for item in (f"{cloud}/{name}" for name in FACTORY_ITEMS + EXAMPLES)}
     assert defaults == {
         "starting_point": "new",
         "hierarchy": ["platform", "workloads/prod", "workloads/nonprod"],
@@ -41,6 +42,12 @@ def test_defaults_for_each_cloud(cloud):
         "iam": {"trusted": [], "extra_access": []},
         "policies": [], "exceptions": [], "tags": {}, "networks": [],
     }
+
+
+def test_items_have_versions_of_their_own():
+    approved = load_defaults("azure")["catalog"]["approved"]
+    assert approved["azure/boundary"]["version"] == "0.1.1"
+    assert approved["azure/account"]["version"] == "0.1.0"
 
 
 def test_defaults_of_an_unknown_cloud_is_a_programming_error():
@@ -174,7 +181,7 @@ def test_every_reference_problem_is_reported(company_doc):
         "catalog.approved.aws/account: the factory needs this item; it cannot be set to false",
         "catalog.approved.aws/mine.source: private is not in catalog.sources",
         "exceptions[0].value: must be one of: denied, allowed",
-        "factory_version: is 9.9.9 but the factory running is 0.1.0",
+        "factory_version: is 9.9.9 but the factory running is 0.2.0",
         "iam.extra_access[0].place: elsewhere is not in hierarchy",
         "policies[0].place: nowhere is not in hierarchy",
     ]

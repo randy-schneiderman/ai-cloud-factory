@@ -10,7 +10,7 @@ from cloud_factory.apps import Use
 from cloud_factory.boundaries import expand_request, state_bucket_name
 from cloud_factory.catalog import CatalogItem
 from cloud_factory.errors import SpecError
-from cloud_factory.render import (render_account, render_app, render_boundary,
+from cloud_factory.render import (DEPLOY_CLAIMS, render_account, render_app, render_boundary,
                                   render_foundation, to_tf_json)
 
 TODAY = date(2026, 12, 22)
@@ -245,7 +245,8 @@ def test_factory_module_inputs(company, boundaries, approved):
     assert boundary["state_bucket"] == "acme-orders-prod-tfstate"
     assert boundary["deploy_subject"] == (
         "repo:acme@1234567/orders@7654321:environment:prod:job_workflow_ref:"
-        "acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0")
+        "acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.2.0"
+        ":runner_environment:github-hosted")
     assert boundary["boundary"]["cloud_id"] == "111122223333"
 
 
@@ -443,7 +444,21 @@ def test_deploy_subject_is_the_same_on_every_cloud(render_kind):
                 for cloud in ("azure", "aws", "gcp")}
     assert subjects == {
         "repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:"
-        "acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"}
+        "acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.2.0"
+        ":runner_environment:github-hosted"}
+
+
+@pytest.mark.parametrize("cloud", ["azure", "aws", "gcp"])
+def test_only_githubs_own_runners_may_deploy(cloud, boundary_root):
+    subject = boundary_root(cloud)["module"]["boundary"]["deploy_subject"]
+    assert subject.endswith("@refs/tags/v0.2.0:runner_environment:github-hosted")
+
+
+def test_deploy_subject_holds_the_claims_in_their_order(boundary_root):
+    # GitHub writes each claim as name:value, and `context` as the environment.
+    parts = boundary_root("aws")["module"]["boundary"]["deploy_subject"].split(":")
+    assert parts[::2] == ["environment" if claim == "context" else claim
+                          for claim in DEPLOY_CLAIMS]
 
 
 @pytest.mark.parametrize("cloud,email", [

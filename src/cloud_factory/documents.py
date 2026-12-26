@@ -122,3 +122,12 @@ def dump_yaml(doc: dict) -> str:
     """Write a document as YAML, keeping key order."""
     return yaml.dump(doc, Dumper=_Dumper, sort_keys=False, default_flow_style=False,
                      allow_unicode=True)
+
+
+def flow_yaml(value: dict) -> str:
+    """Write a map as YAML on one line, such as ``{a: 1}``, for a person to approve.
+
+    Characters outside ASCII are escaped: some are invisible or change the order of the text.
+    """
+    return yaml.dump(value, Dumper=_Dumper, sort_keys=False, default_flow_style=True,
+                     allow_unicode=False, width=math.inf).rstrip("\n")

@@ -49,8 +49,8 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 - azure: the account root sets `features.subscription.prevent_cancellation_on_destroy`, so that
   destroying a subscription in Terraform does not cancel it.
 - azure: the boundary root switches on the services that `boundary` and the approved items use
-  (`resource_providers_to_register`). The provider does it in a plan too, so the planning identity
-  needs `*/register/action` as well. Nothing is registered in the account root, which has no
+  (`resource_providers_to_register`). The provider does it in a plan too, so whoever plans this
+  root needs `*/register/action`. Nothing is registered in the account root, which has no
   subscription yet, nor in an app root. Not yet proven live.
 - aws and gcp apply the tags through `default_tags` and `default_labels`. azurerm has no such
   setting: azure modules set `tags` on each resource explicitly, and `location` from the
@@ -71,6 +71,46 @@ text. Modules do not return it.
 
 So the outputs of one boundary cannot be used for another by mistake.
 
+## The pipelines
+
+Three workflows in the factory repo run the commands. [The setup guide](pipelines.md) says how to
+turn them on. None of this has run at GitHub or against a cloud.
+
+| Workflow | Called from | Does |
+|---|---|---|
+| `factory-check.yml` | company repo, on a pull request | checks the specs and requests, and shows the plans of `foundation` and `account` |
+| `factory-apply.yml` | company repo, on a push to main, every night and by hand | applies what changed, publishes handoffs, opens pull requests and issues |
+| `app-deploy.yml` | team repo | checks the app and plans it; applies only the newest commit of the default branch |
+
+The company repo is `<factory mirror>-company`, in the same organization:
+
+| Branch | Holds |
+|---|---|
+| `main` | `.github/workflows/factory.yml`, `<cloud>/company.yaml`, `<cloud>/requests/*.yaml`, `<cloud>/approvals.yaml` |
+| `factory-published` | published handoffs, `<cloud>/handoffs/<boundary id>.yaml`, and the records `<cloud>/applied/` and `<cloud>/attempts/`. Only the factory's writer app may push to it |
+
+What the jobs do when something goes wrong:
+
+- Before a boundary's `account` root changes something that was built from other specs, the
+  boundary's record is marked, so that it stays due until both roots were applied, also when the
+  change is taken back.
+- A handoff that cannot be delivered fails that boundary's job. The boundary stays applied and due.
+- A boundary that no request asks for any more is named by the check and by an issue. Nothing is
+  removed, and the factory no longer runs it.
+- A company spec that cannot be used gives one issue, **The factory cannot run for `<cloud>`**.
+  [When the factory cannot run](pipelines.md#when-the-factory-cannot-run) says when there is only a
+  red run.
+- Terraform, and so the catalog's code, gets the reader app's token for git and not the writer's.
+
+Limits:
+
+- One run takes at most 250 boundaries.
+- GitHub.com only.
+- Every team can read the company repo: the company spec, the requests and the catalog. None may
+  hold a secret.
+- Only GitHub's own runners may sign in, so an app that must reach a private address cannot be
+  deployed.
+
 ## First-time setup
 
 The company does this by hand, for both starting points, before the first run.
@@ -80,6 +120,8 @@ The company does this by hand, for both starting points, before the first run.
 - The factory's state bucket.
 - The storage behind `audit_log_destination`, when audit logs are central. On aws its bucket
   policy lets CloudTrail write from the organization's accounts.
+- The branch `factory-published`, the GitHub apps, the environments and the rulesets, as in
+  [the setup guide](pipelines.md).
 - aws: a company SCP that limits regions, above the factory's places, must exempt the role
   `FactoryAdmin`. `boundary` sets regional defaults in every region that is on by default.
 - aws: enable, on the organization root, the policy types that `account` and `foundation` attach:
@@ -109,10 +151,10 @@ proven live.
 It has the largest blast radius in the design.
 
 - Two separate identities, one for planning and one for applying. What each needs is
-  [below](#what-the-identity-needs).
-- The planning identity is read-only, with two exceptions. **On aws a plan of `boundary` signs in as
-  `FactoryAdmin`, the administrator of that account.** So ask for approval before that plan runs, and never run
-  it for a change that nobody has read. On azure it needs `*/register/action`.
+  [below](#what-the-identity-needs); [the setup guide](pipelines.md#5-the-two-cloud-identities) says
+  how to make them and which token subject each trusts.
+- The planning identity only reads, on every cloud. It plans no `boundary` root: that is planned
+  after the merge, since on aws it signs in as `FactoryAdmin`, the administrator of the account.
 - Applying works only from the protected main branch of the company repo, after platform
   approval.
 - Rights are limited to the factory's branch where the cloud allows it. aws creates accounts at
@@ -163,8 +205,10 @@ two roots applied, when:
 - an exception for it is added, changed or removed, or passes its expiry date
 - `iam.trusted` changes for its team
 
-**No scheduled run does this yet; it comes with the pipelines, in a later release.** Until someone does it, an expired
-exception stays in force in the cloud.
+The pipelines do this. A merge runs the boundaries it changed, and the nightly run takes every
+boundary, so an expired exception is put back by the first run after its last day. Until that run
+succeeds, it stays in force in the cloud. See
+[When an exception ends](pipelines.md#when-an-exception-ends).
 
 `app` compares the published handoff with the current company spec, by today's date in UTC. If a
 guardrail or permission differs, in either direction, it refuses every app of that boundary until
@@ -172,7 +216,8 @@ the platform team publishes the handoff again. That stops new changes by the tea
 nothing back in the cloud.
 
 - **Publish a handoff only after both applies succeeded.** Terraform keeps the last good outputs after
-  a failed apply, so they can claim what is not there. The pipelines of a later release must check this.
+  a failed apply, so they can claim what is not there. The pipelines publish only after both applies
+  of the same run succeeded.
 - On azure a change of `deploy_subject`, as each release of the deploy workflow brings, takes the
   deploy identity's role away while it runs. Deploys fail until the `boundary` apply has succeeded.
   The job that applies it needs 30 minutes or more. It applies a new `deploy_subject` only after the
@@ -184,8 +229,8 @@ nothing back in the cloud.
 - **People get read-only access.** `account` grants it, to the groups in `access`. No person gets
   write access.
 - **An account is protected from being destroyed.** `account` sets `prevent_destroy` on the
-  subscription, account or project it creates, and `foundation` on every place. So **0.1.0 cannot
-  rename or remove a place**: Terraform refuses the run.
+  subscription, account or project it creates, and `foundation` on every place. So **a place
+  cannot be renamed or removed yet**: Terraform refuses the run.
 - **What holds data is protected.** An item sets `prevent_destroy` or the cloud's own deletion
   protection on databases, storage, machines and clusters. On azure, `account` also refuses their
   deletion by policy. A bucket on aws or gcp has neither: the cloud keeps it only while it holds
@@ -250,14 +295,14 @@ is four: `org.parent_id` already uses at least one. The company spec is rejected
 |---|---|---|---|
 | `cloud_id` | string, not empty | subscription ID, account ID or project ID | `"111122223333"` |
 | `admin_role` | string or `null` | aws: full ARN of the role the factory assumes to fill the account. azure and gcp: `null` | `"arn:aws:iam::111122223333:role/FactoryAdmin"` |
-| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only the pipeline's check does, [which does not exist yet](#guardrails)). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline`. After an exception ends, the old answer stays until the root is applied again | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
+| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only [the pipeline's check](#guardrails) does). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline`. After an exception ends, the old answer stays until the root is applied again | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
 
 ### `boundary`
 
 | Input | Type | Meaning | Null | Example |
 |---|---|---|---|---|
 | `boundary` | object of strings | `id`, `app`, `env`, `region`, `place`, `cloud_id` (from `account`) | no | `{id = "acme-orders-dev", ..., cloud_id = "111122223333"}` |
-| `deploy_subject` | string | the one token subject the deploy identity trusts. See [Deploy identity](#deploy-identity) | no | `"repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"` |
+| `deploy_subject` | string | the one token subject the deploy identity trusts. See [Deploy identity](#deploy-identity) | no | `"repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.2.0:runner_environment:github-hosted"` |
 | `guardrails` | object | as in `account` | no | `{public_ip = "denied", ...}` |
 | `log_destination` | string | as in `account`. Used on aws and azure: gcp declares it and ignores it | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
 | `tags` | map(string) | as in `account` | no | `{app = "orders", ...}` |
@@ -336,6 +381,10 @@ No stored keys. The identity accepts a GitHub OIDC token only when all of these 
 | `sub` | **equals** `deploy_subject` | **equals** `deploy_subject` | **equals** `deploy_subject` |
 
 - No wildcards and no patterns.
+- One repository has each environment of a cloud once: no two requests may name the same
+  `team_repo_ids` and environment. Both would be deployed from `deploy/<cloud>/<env>`, and on gcp
+  both would get one subject. A repository may have several apps in different environments or
+  clouds.
 - aws: `StringEquals` on `sub` and `aud` in the role's trust policy.
 - azure: a standard federated identity credential, not the flexible preview.
 - gcp: `google.subject` holds at most 127 bytes and `deploy_subject` is longer. So:
@@ -347,9 +396,16 @@ No stored keys. The identity accepts a GitHub OIDC token only when all of these 
 - The numeric IDs in the subject stop someone who re-creates a deleted repository's name from
   getting its access.
 - GitHub sends this `sub` only if the team repository uses the immutable subject format and a
-  customised subject with `include_claim_keys` of `repo`, `context`, `job_workflow_ref`. The
-  pipeline setup does that. Without it sign-in fails.
-- **This format comes from GitHub's documentation and is not yet proven live.**
+  customised subject with `include_claim_keys` of `repo`, `context`, `job_workflow_ref`,
+  `runner_environment`. The pipeline setup does that. Without it sign-in fails.
+- `runner_environment:github-hosted` at the end keeps out runners of the team's own. On its own
+  machine a team could skip every check of the workflow and still sign in.
+- On azure and gcp `boundary` checks the whole form. From `0.1.1` on it refuses a subject without
+  this ending; `0.1.0` refuses one with it, so the factory and the item are upgraded together. On
+  aws it takes any subject without wildcards.
+- **This format comes from GitHub's documentation and is not yet proven live.** The documentation
+  lists the claim `runner_environment`, but does not say that a subject may hold it. If GitHub
+  refuses it, sign-in fails; nothing opens.
 
 ### What it may do
 
@@ -565,8 +621,10 @@ part that is set inside: on aws VPC Block Public Access, encryption of new volum
 snapshots or images, and the trail; on azure the audit logs. `account` and
 `boundary` get plain values. A solution or blueprint gets each as `{value, enforced_by}`.
 
-**The pipeline check for guardrails marked `pipeline` does not exist yet; it comes with the pipelines, in a later release.
-Until then such a guardrail is not enforced.**
+A guardrail marked `pipeline` is checked by the app's job, on the plan of the team's app, before it
+applies. It checks `required_tags` on every cloud and `public_storage` on azure. For any other with a
+value that restricts something, it refuses the app. It does not check everything: see
+[What the pipeline does not check](pipelines.md#what-the-pipeline-does-not-check).
 
 | Guardrail | Value | Default |
 |---|---|---|
@@ -586,7 +644,7 @@ Until then such a guardrail is not enforced.**
 | `public_ip` | no public addresses | SCP denying public addresses, Elastic IPs, internet gateways and other public entry points; VPC Block Public Access by `boundary` | Azure Policy denying public IP addresses | org policies `compute.vmExternalIpAccess`, `sql.restrictPublicIp`, `compute.restrictLoadBalancerCreationForTypes`, `compute.restrictProtocolForwardingCreationForTypes`, `run.allowedIngress` |
 | `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy; no public snapshots or images, by `boundary` | Azure Policy denying public blob access. Still `pipeline`: a static website can be switched on where Azure Policy does not see it | org policy `storage.publicAccessPrevention` |
 | `identity_keys` | no long-lived identity keys | SCP denying users, access keys, console passwords, service-specific credentials and signing certificates | Azure Policy denying storage shared key access | org policies `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload`, `storage.restrictAuthTypes` (HMAC keys) |
-| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes, file systems and databases | always on for what is stored. A VM host's cache of a disk is not, in 0.1.0 | always on |
+| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes, file systems and databases | always on for what is stored. A VM host's cache of a disk is not yet | always on |
 | `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `boundary`, which the deploy identity cannot change | project log sink by `account`; grant its writer on the destination |
 | `required_tags` | resources carry these tags | `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
 
@@ -671,8 +729,8 @@ Each gets `context` and its own settings, as variables of the same names. Declar
   `factory-permissions-boundary`, or the creation is refused.
 - `kubernetes-service` stops at the cloud side: the cluster, the workload identity and its binding
   to the namespace and service account named by the settings `namespace` and `service_account`.
-  Objects inside the cluster are the app's job. The pipeline has no way in: a runner on the company
-  network does that, with an identity named in `deployers`.
+  Objects inside the cluster are the app's job. The factory's pipeline has no way in: a runner of the
+  team's own, on the company network, does that, with an identity named in `deployers`.
 
 ## `item.yaml`
 
@@ -684,7 +742,9 @@ Each gets `context` and its own settings, as variables of the same names. Declar
 - `<name>`: lower-case letters, digits and hyphens, starting with a letter, not ending in a hyphen.
 - A name is in one tier folder only.
 
-The defaults approve these at version `0.1.0` from the source `public`, for each cloud:
+The defaults approve these at version `0.1.0` from the source `public`, for each cloud, but
+`azure/boundary` at `0.1.1` and `gcp/boundary` at `0.1.1`. An item's version is its own, not the
+factory's:
 
 | Folder | Items |
 |---|---|

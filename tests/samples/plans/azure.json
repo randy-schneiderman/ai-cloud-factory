@@ -1,0 +1,380 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.17.3",
+ "resource_changes": [
+  {
+   "address": "terraform_data.late",
+   "mode": "managed",
+   "type": "terraform_data",
+   "name": "late",
+   "provider_name": "terraform.io/builtin/terraform",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "input": null,
+     "output": null,
+     "store": null,
+     "triggers_replace": null
+    },
+    "after_unknown": {
+     "id": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "module.data.azurerm_resource_group.late",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "azurerm_resource_group",
+   "name": "late",
+   "provider_name": "registry.terraform.io/hashicorp/azurerm",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "location": "eastus",
+     "managed_by": null,
+     "name": "rg2",
+     "timeouts": null
+    },
+    "after_unknown": {
+     "id": true,
+     "tags": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "tags": {}
+    }
+   }
+  },
+  {
+   "address": "module.data.azurerm_resource_group.untagged",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "azurerm_resource_group",
+   "name": "untagged",
+   "provider_name": "registry.terraform.io/hashicorp/azurerm",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "location": "eastus",
+     "managed_by": null,
+     "name": "rg",
+     "tags": null,
+     "timeouts": null
+    },
+    "after_unknown": {
+     "id": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "module.data.azurerm_storage_account.default",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "azurerm_storage_account",
+   "name": "default",
+   "provider_name": "registry.terraform.io/hashicorp/azurerm",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "account_kind": "StorageV2",
+     "account_replication_type": "LRS",
+     "account_tier": "Standard",
+     "allow_nested_items_to_be_public": false,
+     "allowed_copy_scope": null,
+     "azure_files_authentication": [],
+     "cross_tenant_replication_enabled": false,
+     "custom_domain": [],
+     "customer_managed_key": [],
+     "default_to_oauth_authentication": false,
+     "dns_endpoint_type": "Standard",
+     "edge_zone": null,
+     "https_traffic_only_enabled": true,
+     "identity": [],
+     "immutability_policy": [],
+     "infrastructure_encryption_enabled": false,
+     "is_hns_enabled": false,
+     "local_user_enabled": true,
+     "location": "eastus",
+     "min_tls_version": "TLS1_2",
+     "name": "ordersdata",
+     "nfsv3_enabled": false,
+     "provisioned_billing_model_version": null,
+     "public_network_access": "Enabled",
+     "public_network_access_enabled": true,
+     "queue_encryption_key_type": "Service",
+     "resource_group_name": "rg",
+     "sas_policy": [],
+     "sftp_enabled": false,
+     "shared_access_key_enabled": true,
+     "smb_oauth_enabled": false,
+     "table_encryption_key_type": "Service",
+     "tags": {
+      "app": "orders",
+      "owner": "team-orders"
+     },
+     "timeouts": null
+    },
+    "after_unknown": {
+     "access_tier": true,
+     "account_replication_type_migrating_to": true,
+     "account_replication_type_migration_in_progress": true,
+     "azure_files_authentication": [],
+     "blob_properties": true,
+     "custom_domain": [],
+     "customer_managed_key": [],
+     "id": true,
+     "identity": [],
+     "immutability_policy": [],
+     "large_file_share_enabled": true,
+     "network_rules": true,
+     "primary_access_key": true,
+     "primary_blob_connection_string": true,
+     "primary_blob_endpoint": true,
+     "primary_blob_host": true,
+     "primary_blob_internet_endpoint": true,
+     "primary_blob_internet_host": true,
+     "primary_blob_microsoft_endpoint": true,
+     "primary_blob_microsoft_host": true,
+     "primary_connection_string": true,
+     "primary_dfs_endpoint": true,
+     "primary_dfs_host": true,
+     "primary_dfs_internet_endpoint": true,
+     "primary_dfs_internet_host": true,
+     "primary_dfs_microsoft_endpoint": true,
+     "primary_dfs_microsoft_host": true,
+     "primary_file_endpoint": true,
+     "primary_file_host": true,
+     "primary_file_internet_endpoint": true,
+     "primary_file_internet_host": true,
+     "primary_file_microsoft_endpoint": true,
+     "primary_file_microsoft_host": true,
+     "primary_location": true,
+     "primary_queue_endpoint": true,
+     "primary_queue_host": true,
+     "primary_queue_microsoft_endpoint": true,
+     "primary_queue_microsoft_host": true,
+     "primary_table_endpoint": true,
+     "primary_table_host": true,
+     "primary_table_microsoft_endpoint": true,
+     "primary_table_microsoft_host": true,
+     "primary_web_endpoint": true,
+     "primary_web_host": true,
+     "primary_web_internet_endpoint": true,
+     "primary_web_internet_host": true,
+     "primary_web_microsoft_endpoint": true,
+     "primary_web_microsoft_host": true,
+     "routing": true,
+     "sas_policy": [],
+     "secondary_access_key": true,
+     "secondary_blob_connection_string": true,
+     "secondary_blob_endpoint": true,
+     "secondary_blob_host": true,
+     "secondary_blob_internet_endpoint": true,
+     "secondary_blob_internet_host": true,
+     "secondary_blob_microsoft_endpoint": true,
+     "secondary_blob_microsoft_host": true,
+     "secondary_connection_string": true,
+     "secondary_dfs_endpoint": true,
+     "secondary_dfs_host": true,
+     "secondary_dfs_internet_endpoint": true,
+     "secondary_dfs_internet_host": true,
+     "secondary_dfs_microsoft_endpoint": true,
+     "secondary_dfs_microsoft_host": true,
+     "secondary_file_endpoint": true,
+     "secondary_file_host": true,
+     "secondary_file_internet_endpoint": true,
+     "secondary_file_internet_host": true,
+     "secondary_file_microsoft_endpoint": true,
+     "secondary_file_microsoft_host": true,
+     "secondary_location": true,
+     "secondary_queue_endpoint": true,
+     "secondary_queue_host": true,
+     "secondary_queue_microsoft_endpoint": true,
+     "secondary_queue_microsoft_host": true,
+     "secondary_table_endpoint": true,
+     "secondary_table_host": true,
+     "secondary_table_microsoft_endpoint": true,
+     "secondary_table_microsoft_host": true,
+     "secondary_web_endpoint": true,
+     "secondary_web_host": true,
+     "secondary_web_internet_endpoint": true,
+     "secondary_web_internet_host": true,
+     "secondary_web_microsoft_endpoint": true,
+     "secondary_web_microsoft_host": true,
+     "share_properties": true,
+     "tags": {}
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "azure_files_authentication": [],
+     "blob_properties": [],
+     "custom_domain": [],
+     "customer_managed_key": [],
+     "identity": [],
+     "immutability_policy": [],
+     "network_rules": [],
+     "primary_access_key": true,
+     "primary_blob_connection_string": true,
+     "primary_connection_string": true,
+     "routing": [],
+     "sas_policy": [],
+     "secondary_access_key": true,
+     "secondary_blob_connection_string": true,
+     "secondary_connection_string": true,
+     "share_properties": [],
+     "tags": {}
+    },
+    "after_identity": {
+     "name": null,
+     "resource_group_name": null,
+     "subscription_id": null
+    }
+   }
+  },
+  {
+   "address": "module.data.azurerm_storage_account_static_website.site",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "azurerm_storage_account_static_website",
+   "name": "site",
+   "provider_name": "registry.terraform.io/hashicorp/azurerm",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "error_404_document": null,
+     "index_document": "index.html",
+     "timeouts": null
+    },
+    "after_unknown": {
+     "id": true,
+     "storage_account_id": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "module.data.azurerm_storage_container.default",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "azurerm_storage_container",
+   "name": "default",
+   "provider_name": "registry.terraform.io/hashicorp/azurerm",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "container_access_type": "private",
+     "encryption_scope_override_enabled": true,
+     "name": "files",
+     "timeouts": null
+    },
+    "after_unknown": {
+     "default_encryption_scope": true,
+     "has_immutability_policy": true,
+     "has_legal_hold": true,
+     "id": true,
+     "metadata": true,
+     "storage_account_id": true,
+     "url": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "metadata": {}
+    }
+   }
+  },
+  {
+   "address": "module.data.azurerm_storage_container.late",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "azurerm_storage_container",
+   "name": "late",
+   "provider_name": "registry.terraform.io/hashicorp/azurerm",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "encryption_scope_override_enabled": true,
+     "name": "late",
+     "timeouts": null
+    },
+    "after_unknown": {
+     "container_access_type": true,
+     "default_encryption_scope": true,
+     "has_immutability_policy": true,
+     "has_legal_hold": true,
+     "id": true,
+     "metadata": true,
+     "storage_account_id": true,
+     "url": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "metadata": {}
+    }
+   }
+  },
+  {
+   "address": "module.data.azurerm_storage_container.open",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "azurerm_storage_container",
+   "name": "open",
+   "provider_name": "registry.terraform.io/hashicorp/azurerm",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "container_access_type": "blob",
+     "encryption_scope_override_enabled": true,
+     "name": "open",
+     "timeouts": null
+    },
+    "after_unknown": {
+     "default_encryption_scope": true,
+     "has_immutability_policy": true,
+     "has_legal_hold": true,
+     "id": true,
+     "metadata": true,
+     "storage_account_id": true,
+     "url": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "metadata": {}
+    }
+   }
+  }
+ ],
+ "timestamp": "2026-12-26T18:32:58Z",
+ "applyable": true,
+ "complete": true,
+ "errored": false
+}

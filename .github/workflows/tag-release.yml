@@ -1,0 +1,78 @@
+# Started by hand, by the factory's owner. Tags a commit of main as the release v<version>, the
+# version that the commit itself names. Companies call the workflows by such a tag, so it is never
+# moved.
+#
+# Not proven live. From memory: GitHub may refuse the workflow's own token a tag on an older commit
+# whose workflow files differ from those of main.
+name: tag-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full ID of the tested commit, which must be on main
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out main with all history and tags
+        # Never the commit of the input, so that nothing of it runs. It is only read.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag the commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          refuse() {
+            echo "::error::$1"
+            exit 1
+          }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || refuse "commit: give the full ID of the commit"
+          git merge-base --is-ancestor "$COMMIT" HEAD 2>/dev/null ||
+            refuse "commit: is not on main"
+          version="$(git show "$COMMIT:pyproject.toml" | /usr/bin/python3 -I -c \
+            'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+            refuse "pyproject.toml: the version must be written as 1.2.3"
+          code="$(git show "$COMMIT:src/cloud_factory/__init__.py" |
+            sed -n 's/^__version__ = "\([0-9.]*\)"$/\1/p')"
+          [[ "$code" == "$version" ]] ||
+            refuse "src/cloud_factory/__init__.py: does not have the version $version too"
+          tag="v$version"
+          if tagged="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}")"; then
+            [[ "$tagged" == "$COMMIT" ]] ||
+              refuse "$tag is on another commit, and a release is never moved; raise the version"
+            echo "$tag is on this commit already."
+            exit 0
+          fi
+          # Git gets the token from the environment, for GitHub only. It is in no file or argument.
+          basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 --wrap=0)"
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          # Without force, so a tag that was made meanwhile is not moved.
+          git push --quiet origin "$COMMIT:refs/tags/$tag"
+          echo "Tagged $COMMIT as $tag."

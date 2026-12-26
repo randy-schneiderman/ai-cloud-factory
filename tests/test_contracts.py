@@ -1,22 +1,30 @@
 """docs/contracts.md is what the cloud modules are written from, so it must match the code."""
 import json
 import re
+from dataclasses import replace
 from importlib import resources
 from pathlib import Path
 
 import pytest
+import yaml
 
-from cloud_factory import catalog
+from cloud_factory import __version__, catalog, render
 from cloud_factory.boundaries import expand_request, state_bucket_name
 from cloud_factory.company import load_defaults
 from cloud_factory.documents import parse_yaml
 from cloud_factory.errors import SpecError
 from cloud_factory.handoff import build_handoff
+from cloud_factory.pipeline import github
+from cloud_factory.render import DEPLOY_CLAIMS
 from cloud_factory.schemas import validate
 
 from conftest import _PER_CLOUD, TODAY
 
-CONTRACTS = Path(__file__).parents[1] / "docs" / "contracts.md"
+ROOT = Path(__file__).parents[1]
+CONTRACTS = ROOT / "docs" / "contracts.md"
+GUIDE = ROOT / "docs" / "pipelines.md"
+WORKFLOWS = ROOT / ".github" / "workflows"
+READ_BY_PEOPLE = ("README.md", "interview/README.md", "docs/contracts.md", "docs/pipelines.md")
 CLOUDS = ["azure", "aws", "gcp"]
 FACTORY_ITEMS = ["foundation", "account", "boundary"]
 
@@ -224,6 +232,27 @@ def test_required_cells_are_what_the_handoff_requires(cloud, returned):
     # A field not marked required can be left out: the first build above shows it.
 
 
+def test_documented_subject_is_the_rendered_one(boundary_root):
+    [row] = [row for row in rows("`boundary`") if row[0] == "`deploy_subject`"]
+    example = json.loads(row[-1].strip("`"))
+    assert example == boundary_root("aws")["module"]["boundary"]["deploy_subject"]
+
+
+def test_documented_claims_are_the_ones_in_the_subject():
+    [claims] = re.findall(r"`include_claim_keys` of\s+(`[^.]*`)", section("Trust"))
+    assert re.findall(r"`([^`]+)`", claims) == list(DEPLOY_CLAIMS)
+
+
+def test_documented_item_versions_are_the_defaults():
+    text = section("Folders and tags")
+    [usual] = re.findall(r"at version `([^`]+)`", text)
+    newer = dict(re.findall(r"`([a-z]+/[a-z-]+)` at `([^`]+)`", text))
+    for cloud in CLOUDS:
+        for item, entry in load_defaults(cloud)["catalog"]["approved"].items():
+            assert entry["version"] == newer.pop(item, usual), item
+    assert not newer
+
+
 def guardrail_schemas():
     return schema("company")["properties"]["guardrails"]["properties"]
 
@@ -274,3 +303,144 @@ def test_top_level_keywords_match_the_allowlist():
 
 def test_reserved_setting_names_match():
     assert names(section("Reserved setting names")) == set(catalog._RESERVED_SETTINGS)
+
+
+# ---- the setup guide ----
+
+def guide():
+    return GUIDE.read_text(encoding="utf-8")
+
+
+def workflow(name):
+    doc = yaml.safe_load((WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8"))
+    doc["on"] = doc.pop(True)  # YAML 1.1 reads the key `on` as true
+    return doc
+
+
+def factory_subject(company, boundary, name):
+    """The subject of a job of the company repo in the factory's workflow `name`, in the form
+    that render.py writes for a team's deploy identity."""
+    [environment] = {job["environment"] for job in workflow(name)["jobs"].values()}
+    job = replace(boundary, team_repo="acme/cloud-factory-company",
+                  team_repo_ids={"owner": "1234567", "repository": "2345678"},
+                  env=environment.replace("${{ inputs.cloud }}", "aws"))
+    subject = render._deploy_subject(company, job)
+    assert f"/{render._DEPLOY_WORKFLOW}@" in subject
+    return subject.replace(render._DEPLOY_WORKFLOW, f".github/workflows/{name}.yml")
+
+
+@pytest.fixture
+def factory_subjects(make_company, make_request):
+    company = make_company("aws")
+    boundary = expand_request(company, make_request(envs=("dev",)), today=TODAY)[0]
+    return {kind: factory_subject(company, boundary, name)
+            for kind, name in (("PLAN", "factory-check"), ("APPLY", "factory-apply"))}
+
+
+def test_guides_subjects_are_those_render_writes(factory_subjects, boundary_root):
+    team = boundary_root("aws")["module"]["boundary"]["deploy_subject"]
+    written = re.findall(r"repo:[^`'\"\s$]+:runner_environment:github-hosted", guide())
+    assert set(written) == {*factory_subjects.values(), team}
+
+
+def test_guides_commands_build_the_same_subjects(factory_subjects):
+    values = {"ORG": "acme", "ORG_ID": "1234567", "COMPANY": "cloud-factory-company",
+              "COMPANY_ID": "2345678", "CLOUD": "aws", "FACTORY": "cloud-factory",
+              "TAG": f"v{__version__}"}
+    for kind, subject in factory_subjects.items():
+        [template] = re.findall(rf'^{kind}_SUB="([^"]+)"$', guide(), re.MULTILINE)
+        assert re.sub(r"\$\{?(\w+)\}?", lambda name: values[name[1]], template) == subject
+
+
+def test_guide_asks_github_for_the_claims_that_deliver_asks_for(make_company, make_request):
+    company = make_company("aws")
+    boundary = expand_request(company, make_request(envs=("dev",)), today=TODAY)[0]
+    sent = []
+
+    def api(argv, body=None):
+        if body is None:
+            return {"id": int(boundary.team_repo_ids["repository"]),
+                    "owner": {"id": int(boundary.team_repo_ids["owner"])},
+                    "full_name": boundary.team_repo}
+        sent.append(body)
+        raise github.ApiError(403, "PUT", "sub")  # nothing after this call matters here
+
+    github.deliver(boundary, "handoff", "acme/cloud-factory", f"v{__version__}", api)
+    [body] = re.findall(r"customization/sub\" --input - <<'EOF'\n(.*?)\nEOF", guide(), re.DOTALL)
+    assert json.loads(body) == sent[0]
+
+
+def guides_workflow():
+    [text] = [block for block in re.findall(r"```yaml\n(.*?)```", guide(), re.DOTALL)
+              if block.startswith("name: factory\n")]
+    doc = yaml.safe_load(text)
+    doc["on"] = doc.pop(True)
+    return doc
+
+
+def test_guides_workflow_calls_the_real_workflows_as_they_ask():
+    doc = guides_workflow()
+    assert set(doc["on"]) == {"pull_request", "push", "schedule", "workflow_dispatch"}
+    assert doc["permissions"] == {"contents": "read", "id-token": "write"}
+    called = {}
+    for job in doc["jobs"].values():
+        repo, name, tag = re.fullmatch(
+            r"([^/]+/[^/]+)/\.github/workflows/([a-z-]+)\.yml@(.+)", job["uses"]).groups()
+        assert (repo, tag) == ("acme/cloud-factory", f"v{__version__}")
+        call = workflow(name)["on"]["workflow_call"]
+        for given, declared in ((job["with"], call["inputs"]), (job["secrets"], call["secrets"])):
+            assert set(given) <= set(declared)
+            assert {key for key, value in declared.items() if value["required"]} <= set(given)
+        called[name] = job
+    assert set(called) == {"factory-check", "factory-apply"}
+
+
+def test_guides_variables_are_those_the_workflows_read():
+    used = {name for file in ("factory-check", "factory-apply")
+            for name in re.findall(r"vars\.(\w+)",
+                                   (WORKFLOWS / f"{file}.yml").read_text(encoding="utf-8"))}
+    assert set(re.findall(r"^\| `(FACTORY_\w+)` \|", guide(), re.MULTILINE)) == used
+
+
+def test_guides_app_permissions_cover_what_the_workflows_ask_for():
+    asked = {"reader": {}, "writer": {}}
+    for file in ("factory-check", "factory-apply", "app-deploy"):
+        for job in workflow(file)["jobs"].values():
+            for step in job["steps"]:
+                if step.get("uses", "").startswith("actions/create-github-app-token@"):
+                    app = "writer" if "WRITER" in step["with"]["client-id"] else "reader"
+                    asked[app].update(
+                        {key.removeprefix("permission-"): value
+                         for key, value in step["with"].items() if key.startswith("permission-")})
+    for app, wanted in asked.items():
+        [row] = re.findall(rf"^\| {app} \|[^|]*\|([^|]*)\|$", guide(), re.MULTILINE)
+        granted = {name.strip().lower().replace(" ", "-"): level.strip()
+                   for name, level in (part.split(":") for part in row.split(","))}
+        assert granted == wanted, app
+
+
+@pytest.mark.parametrize("name", READ_BY_PEOPLE)
+def test_nothing_is_said_to_be_missing_that_is_built(name):
+    text = " ".join((ROOT / name).read_text(encoding="utf-8").split())
+    for phrase in ("does not exist yet", "later release", "next release"):
+        assert phrase not in text
+
+
+def anchors(path):
+    """The names GitHub gives the headings of a file."""
+    text = re.sub(r"^```.*?^```", "", path.read_text(encoding="utf-8"), flags=re.MULTILINE | re.DOTALL)
+    return {re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+            for heading in re.findall(r"^#+ +(.+)$", text, re.MULTILINE)}
+
+
+@pytest.mark.parametrize("name", READ_BY_PEOPLE)
+def test_links_between_the_documents_lead_somewhere(name):
+    source = ROOT / name
+    for link in re.findall(r"\]\(([^)\s]+)\)", source.read_text(encoding="utf-8")):
+        if "://" in link:
+            continue
+        file, _, anchor = link.partition("#")
+        target = (source.parent / file) if file else source
+        assert target.exists(), link
+        if anchor:
+            assert anchor in anchors(target), link

@@ -1,0 +1,70 @@
+# Written by the cloud factory, which overwrites it with each release. Keep jobs of your own in
+# another file. It checks and deploys every deploy/<cloud>/<env>/app.yaml of this repository.
+name: cloud-deploy
+
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  list:
+    # The name of the default branch is known only here, not under `on`.
+    if: github.event_name != 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      places: ${{ steps.list.outputs.places }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          export LC_ALL=C
+          places=""
+          for cloud in aws azure gcp; do
+            for folder in "deploy/$cloud"/*/; do
+              env="${folder%/}"
+              env="${env##*/}"
+              if [[ ! -e "$folder/app.yaml" && ! -e "$folder/handoff.yaml" ]]; then
+                continue
+              fi
+              # The name goes into JSON, so only what an environment may be called.
+              if [[ ! "$env" =~ ^[a-z]([a-z0-9-]*[a-z0-9])?$ ]]; then
+                echo "::warning::A folder in deploy/$cloud is left out: no environment can have its name."
+                continue
+              fi
+              if [[ ! -e "$folder/app.yaml" ]]; then
+                echo "$cloud/$env has no app.yaml yet and is left out."
+                continue
+              fi
+              places+="${places:+,}{\"cloud\":\"$cloud\",\"env\":\"$env\"}"
+            done
+          done
+          echo "places=[$places]" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: list
+    # GitHub refuses an empty matrix.
+    if: needs.list.outputs.places != '[]'
+    strategy:
+      # One environment that fails must not cancel the apply of another.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.places) }}
+    uses: FACTORY_REPO/.github/workflows/app-deploy.yml@FACTORY_TAG
+    with:
+      cloud: ${{ matrix.cloud }}
+      env: ${{ matrix.env }}
+    secrets:
+      CLOUD_FACTORY_READER_APP_ID: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
+      CLOUD_FACTORY_READER_KEY: ${{ secrets.CLOUD_FACTORY_READER_KEY }}

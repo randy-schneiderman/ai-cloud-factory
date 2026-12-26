@@ -1,7 +1,8 @@
 """The command line. It reads files, calls the other modules and prints.
 
-The result goes to stdout, and only when the command succeeds. Problems go to stderr, one per
-line. So do notes, which start with `note:` and reject nothing.
+The result goes to stdout, and only when the command succeeds. `pipeline check`, `pipeline report`
+and `pipeline app` also give theirs when only a part of the work failed. Problems go to stderr, one
+per line. So do notes, which start with `note:` and reject nothing.
 Exit status: 0 success, 1 rejected, 2 wrong usage.
 """
 import argparse
@@ -9,21 +10,25 @@ import json
 import os
 import re
 import sys
-from contextlib import contextmanager
 from datetime import date, datetime, timezone
-from functools import partial
 from importlib import resources
 from pathlib import Path
 
 from .apps import check_app
 from .boundaries import check_requests
-from .catalog import approved_items, check_catalog
-from .company import effective_company
+from .catalog import check_catalog
 from .detect import detect, runner
-from .documents import dump_yaml, load_yaml, read_text
+from .documents import dump_yaml, load_yaml
 from .errors import SpecError
 from .handoff import build_handoff
+from .inputs import (about, company_at, file_beside, foundation_parts, gather, place_ids_at,
+                     read_catalog, terraform_outputs)
 from .interview import company_from_answers, summary
+from .pipeline import jobs
+from .pipeline.app import app as deploy_app
+from .pipeline.catalogs import catalogs
+from .pipeline.common import Unfinished
+from .pipeline.report import report
 from .render import render_account, render_app, render_boundary, render_foundation, to_tf_json
 from .schemas import CLOUDS, validate
 
@@ -36,124 +41,6 @@ def _visible(text):
 
 
 # ---- reading files ----
-
-@contextmanager
-def _about(path):
-    """Put the file's name in front of the problems found in what it says."""
-    try:
-        yield
-    except SpecError as error:
-        raise SpecError([f"{path}: {problem}" for problem in error.problems]) from error
-
-
-def _gather(*steps):
-    """The result of every step, or SpecError with the problems of all that failed."""
-    results, problems = [], []
-    for step in steps:
-        try:
-            results.append(step())
-        except SpecError as error:
-            problems += error.problems
-    if problems:
-        raise SpecError(problems)
-    return results
-
-
-def _file_beside(spec_path, name, where):
-    """The file that the spec at `spec_path` calls `name`, never one outside the spec's folder.
-
-    `where` is the setting that names it.
-    """
-    try:
-        folder = Path(spec_path).parent.resolve()
-        target = (folder / name).resolve()
-        inside = not Path(name).is_absolute() and target.is_relative_to(folder)
-        is_file = target.is_file()
-    except (OSError, ValueError, RuntimeError) as error:
-        raise SpecError([f"{where}: {name} cannot be read"]) from error
-    if not inside:
-        raise SpecError([f"{where}: {name} must be a relative path that stays in the folder "
-                         f"of {spec_path}"])
-    if not is_file:
-        # Also keeps out devices and pipes, which may never end.
-        raise SpecError([f"{where}: {name} is not a file that can be read"])
-    return target
-
-
-def _not_json(constant):
-    raise ValueError(f"{constant} is not JSON")
-
-
-def _once(path, pairs):
-    """A JSON object's members, refusing a name that appears twice: the last would win."""
-    members = {}
-    for name, value in pairs:
-        if name in members:
-            raise SpecError([f"{path}: {name}: appears twice"])
-        members[name] = value
-    return members
-
-
-def _terraform_outputs(path):
-    """The values in a file holding what `terraform output -json` prints.
-
-    Problems name outputs and never show a value, which could be a secret.
-    """
-    advice = "give the file that `terraform output -json` prints"
-    try:
-        doc = json.loads(read_text(path), parse_constant=_not_json,
-                         object_pairs_hook=partial(_once, path))
-    except (ValueError, RecursionError) as error:
-        raise SpecError([f"{path}: is not valid JSON; {advice}"]) from error
-    if not isinstance(doc, dict):
-        raise SpecError([f"{path}: does not hold outputs by name; {advice}"])
-    values, problems = {}, []
-    for name, output in doc.items():
-        if not (isinstance(output, dict) and "value" in output
-                and isinstance(output.get("sensitive"), bool)):
-            problems.append(f"{path}: {name}: is not an output with `value` and `sensitive`; "
-                            f"{advice}")
-        elif output["sensitive"]:
-            problems.append(f"{path}: {name}: is marked sensitive, and the factory takes no "
-                            "secrets")
-        else:
-            values[name] = output["value"]
-    if problems:
-        raise SpecError(problems)
-    return values
-
-
-def _place_ids(path):
-    """The `place_ids` output of the foundation root."""
-    places = _terraform_outputs(path).get("place_ids")
-    if places is None:
-        raise SpecError([f"{path}: place_ids: is required but missing"])
-    if not (isinstance(places, dict)
-            and all(isinstance(value, str) for value in places.values())):
-        raise SpecError([f"{path}: place_ids: must be a map of each place to its ID"])
-    return places
-
-
-def _company(path):
-    """The effective settings of the company spec at `path`."""
-    doc = load_yaml(path)
-    with _about(path):
-        return effective_company(doc)
-
-
-def _catalog(company, clones):
-    """The company's approved items, read from the clones given with --catalog."""
-    sources = [source["name"] for source in company["catalog"]["sources"]]
-    problems = [f"--catalog {name}: is not one of catalog.sources in the company spec"
-                for name in clones if name not in sources]
-    try:
-        approved = approved_items(company, clones)
-    except SpecError as error:
-        raise SpecError(problems + error.problems) from error
-    if problems:
-        raise SpecError(problems)
-    return approved
-
 
 def _boundary(company, path, request, env, today):
     """The boundary of one environment of the request read from `path`."""
@@ -184,11 +71,11 @@ def _questions(path):
 # ---- the commands: each returns what goes to stdout ----
 
 def _run_company(args):
-    return dump_yaml(_company(args.spec))
+    return dump_yaml(company_at(args.spec))
 
 
 def _run_interview(args):
-    questions, answers, existing = _gather(
+    questions, answers, existing = gather(
         lambda: _questions(args.questions),
         lambda: load_yaml(args.answers),
         lambda: None if args.existing is None else load_yaml(args.existing))
@@ -253,7 +140,7 @@ def _run_requests(args):
     paths, problems = _each_file_once(args.requests)
     company, requests = None, {}
     try:
-        company = _company(args.spec)
+        company = company_at(args.spec)
     except SpecError as error:
         problems += error.problems
     for path in paths:
@@ -274,52 +161,43 @@ def _run_requests(args):
 
 
 def _run_foundation(args):
-    company = _company(args.spec)
-
-    def document(index, policy):
-        where = f"{args.spec}: policies[{index}].file"
-        return read_text(_file_beside(args.spec, policy["file"], where))
-
-    approved, *texts = _gather(
-        lambda: _catalog(company, args.catalog),
-        *[lambda index=index, policy=policy: document(index, policy)
-          for index, policy in enumerate(company["policies"])])
-    documents = {policy["name"]: text for policy, text in zip(company["policies"], texts)}
+    company = company_at(args.spec)
+    approved, documents = foundation_parts(args.spec, company, args.catalog)
     return to_tf_json(render_foundation(company, approved, documents))
 
 
 def _inputs(args, *readers):
     """The company, the boundary asked for, the approved items and whatever `readers` read."""
-    company, request, *read = _gather(
-        lambda: _company(args.spec), lambda: load_yaml(args.request), *readers)
-    boundary, approved = _gather(
+    company, request, *read = gather(
+        lambda: company_at(args.spec), lambda: load_yaml(args.request), *readers)
+    boundary, approved = gather(
         lambda: _boundary(company, args.request, request, args.env, args.today),
-        lambda: _catalog(company, args.catalog))
+        lambda: read_catalog(company, args.catalog))
     return company, boundary, approved, *read
 
 
 def _run_account(args):
-    company, boundary, approved, places = _inputs(args, lambda: _place_ids(args.places))
+    company, boundary, approved, places = _inputs(args, lambda: place_ids_at(args.places))
     return to_tf_json(render_account(company, boundary, places, approved, args.today))
 
 
 def _run_boundary(args):
     company, boundary, approved, account = _inputs(
-        args, lambda: _terraform_outputs(args.account))
+        args, lambda: terraform_outputs(args.account))
     return to_tf_json(render_boundary(company, boundary, account, approved, args.today))
 
 
 def _run_handoff(args):
     company, boundary, approved, account, outputs = _inputs(
-        args, lambda: _terraform_outputs(args.account),
-        lambda: _terraform_outputs(args.outputs))
+        args, lambda: terraform_outputs(args.account),
+        lambda: terraform_outputs(args.outputs))
     return dump_yaml(build_handoff(company, boundary, account, outputs, approved, args.today))
 
 
 def _published_handoff(path):
     """The factory's copy. Everything decided about an app rests on it, so it is checked."""
     doc = load_yaml(path)
-    with _about(path):
+    with about(path):
         validate(doc, "handoff")
     return doc
 
@@ -329,17 +207,17 @@ def _team_files(path):
     app = load_yaml(path)
     name = app.get("boundary")
     if not (isinstance(name, str) and name):
-        with _about(path):
+        with about(path):
             validate(app, "app")  # says what is wrong with `boundary`, and with the rest
-    return app, load_yaml(_file_beside(path, name, f"{path}: boundary"))
+    return app, load_yaml(file_beside(path, name, f"{path}: boundary"))
 
 
 def _run_app(args):
-    (app, team), published, company = _gather(
+    (app, team), published, company = gather(
         lambda: _team_files(args.app),
         lambda: _published_handoff(args.published),
-        lambda: _company(args.company))
-    approved = _catalog(company, args.catalog)
+        lambda: company_at(args.company))
+    approved = read_catalog(company, args.catalog)
     uses = check_app(app, team, published, approved, company, args.today)
     return to_tf_json(render_app(published, uses))
 
@@ -378,6 +256,20 @@ class _Clone(argparse.Action):
         setattr(namespace, self.dest, clones)
 
 
+class _Clones(argparse.Action):
+    """Take every clone in the folder that `pipeline catalogs` made. Each has its source's name."""
+
+    def __call__(self, parser, namespace, value, option_string=None):
+        try:
+            entries = sorted(os.scandir(value), key=lambda entry: entry.name)
+        except OSError as error:
+            parser.error(f"{option_string}: {value} cannot be read ({error.strerror})")
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                parser.error(f"{option_string}: {entry.path} is not a folder")
+        setattr(namespace, self.dest, {entry.name: Path(entry.path) for entry in entries})
+
+
 def _date(text):
     try:
         if _DATE.fullmatch(text):
@@ -385,6 +277,73 @@ def _date(text):
     except ValueError:
         pass  # such as 2026-02-30
     raise argparse.ArgumentTypeError(f"{text} is not a date written as YYYY-MM-DD")
+
+
+def _pipeline_commands(commands):
+    """The commands that the workflows run. They read who called from GitHub's token."""
+    summary = "the jobs of the company's pipeline; they run on GitHub only"
+    group = commands.add_parser("pipeline", help=summary, description=summary)
+    group = group.add_subparsers(required=True, metavar="command")
+
+    def command(name, run, summary, catalogs=True):
+        added = group.add_parser(name, help=summary, description=summary)
+        added.set_defaults(run=run, today=None)
+        added.add_argument("--company-folder", required=True, type=Path, metavar="PATH",
+                           help="a checkout of the company repo")
+        added.add_argument("--published", required=True, type=Path, metavar="PATH",
+                           help="a checkout of its branch factory-published")
+        added.add_argument("--cloud", required=True, choices=CLOUDS)
+        if not catalogs:
+            added.set_defaults(catalog={})
+            return added
+        clones = added.add_mutually_exclusive_group(required=True)
+        _catalog_option(clones, required=False)
+        clones.add_argument("--catalogs", action=_Clones, dest="catalog", metavar="FOLDER",
+                            help="the folder that `pipeline catalogs` made")
+        return added
+
+    def result_option(added):
+        added.add_argument("--result", type=Path, default=Path("result.json"), metavar="FILE",
+                           help="where to write how it ended (default: result.json)")
+
+    summary = "clone the catalogs that the company names"
+    added = group.add_parser("catalogs", help=summary, description=summary)
+    added.set_defaults(run=catalogs, today=None)
+    added.add_argument("--company-folder", required=True, type=Path, metavar="PATH",
+                       help="a checkout of the company repo")
+    added.add_argument("--cloud", required=True, choices=CLOUDS)
+    added.add_argument("--into", required=True, type=Path, metavar="FOLDER",
+                       help="a new folder; each clone gets the name of its source")
+    added = command("check", jobs.check, "check the specs and show what a merge would do")
+    added.add_argument("--base", required=True, type=Path, metavar="PATH",
+                       help="a checkout of the company repo's main, read only for its catalogs")
+    added = command("list", jobs.list_due, "list the boundaries that need a run, as JSON")
+    added.add_argument("--everything", action="store_true", help="all boundaries")
+    result_option(command("foundation", jobs.foundation, "apply the organization's root"))
+    for name, run, summary in (
+            ("boundary", jobs.boundary, "apply one boundary"),
+            ("handover", jobs.handover, "publish and deliver what `boundary` has applied")):
+        added = command(name, run, summary)
+        added.add_argument("--request", required=True, metavar="PATH",
+                           help="as `pipeline list` gives it, such as aws/requests/orders.yaml")
+        added.add_argument("--env", required=True, help="the request's environment")
+        result_option(added)
+    added = command("report", report, "propose approvals, open issues and sum up the run",
+                    catalogs=False)
+    added.add_argument("--results", required=True, type=Path, metavar="FOLDER",
+                       help="the result.json of every job, each in a folder of its own")
+    added.add_argument("--listed", required=True, type=Path, metavar="FILE",
+                       help="what `pipeline list` printed")
+    added = command("app", deploy_app, "check and plan a team's app, and deploy it from the "
+                    "default branch")
+    added.add_argument("--team-folder", required=True, type=Path, metavar="PATH",
+                       help="a checkout of the team's repository at the commit of this run")
+    added.add_argument("--env", required=True, help="the environment that the job runs in")
+
+
+def _catalog_option(added, required=True):
+    added.add_argument("--catalog", action=_Clone, required=required, metavar="NAME=PATH",
+                       help="a git checkout of the catalog source NAME; may repeat")
 
 
 def _parser():
@@ -396,10 +355,6 @@ def _parser():
         added = commands.add_parser(name, help=summary, description=summary)
         added.set_defaults(run=run, today=None)
         return added
-
-    def catalog_option(added):
-        added.add_argument("--catalog", action=_Clone, required=True, metavar="NAME=PATH",
-                           help="a git checkout of the catalog source NAME; may repeat")
 
     def today_option(added):
         added.add_argument("--today", type=_date, metavar="YYYY-MM-DD",
@@ -422,7 +377,7 @@ def _parser():
     today_option(added)
     added = command("foundation", _run_foundation, "write the organization's root")
     added.add_argument("spec")
-    catalog_option(added)
+    _catalog_option(added)
     for name, run, summary in (
             ("account", _run_account, "write the root that creates a boundary"),
             ("boundary", _run_boundary, "write the root that fills a boundary"),
@@ -440,7 +395,7 @@ def _parser():
         if name == "handoff":
             added.add_argument("--outputs", required=True, metavar="FILE",
                                help="`terraform output -json` of the boundary root")
-        catalog_option(added)
+        _catalog_option(added)
         today_option(added)
     added = command("app", _run_app, "check an app spec and write its root")
     added.add_argument("app", metavar="app-spec")
@@ -449,8 +404,9 @@ def _parser():
                        help=f"the handoff {trusted}")
     added.add_argument("--company", required=True, metavar="FILE",
                        help=f"the company spec {trusted}")
-    catalog_option(added)
+    _catalog_option(added)
     today_option(added)
+    _pipeline_commands(commands)
     added = command("catalog", _run_catalog, "check a catalog's items")
     added.add_argument("path")
     return parser
@@ -493,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
         result = args.run(args).encode("utf-8")
     except SpecError as error:
         _report(error.problems)
+        if isinstance(error, Unfinished):
+            _write(error.output.encode("utf-8"))
     except Exception as error:
         # Bad input must never end in a traceback, also where no check foresaw it.
         _report([f"cloud-factory: unexpected error ({type(error).__name__}: {error})"])

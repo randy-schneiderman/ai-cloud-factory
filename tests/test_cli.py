@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from cloud_factory import cli
+from cloud_factory import cli, inputs
 from cloud_factory.boundaries import check_requests
 from cloud_factory.cli import main
-from cloud_factory.company import effective_company
+from cloud_factory.company import effective_company, item_version
 from cloud_factory.documents import dump_yaml, load_yaml, parse_yaml
 from cloud_factory.interview import company_from_answers, summary
 from cloud_factory.schemas import validate
@@ -79,7 +79,7 @@ def release_catalog(repo, cloud):
     for folder, names in ITEMS.items():
         for name in names:
             own = name not in ("foundation", "account", "boundary")
-            repo.release(f"{cloud}/{folder}/{name}", "0.1.0",
+            repo.release(f"{cloud}/{folder}/{name}", item_version(cloud, name),
                          **({"settings": settings} if own else {}))
 
 
@@ -258,7 +258,7 @@ def test_control_characters_are_made_visible(fail, tmp_path, company_doc):
 def test_an_unexpected_error_is_one_line(fail, tmp_path, monkeypatch):
     def broken(overrides):
         raise KeyError("x\ny")
-    monkeypatch.setattr(cli, "effective_company", broken)
+    monkeypatch.setattr(inputs, "effective_company", broken)
     lines = fail("company", write(tmp_path / "company.yaml", "a: 1\n"))
     assert len(lines) == 1 and "KeyError" in lines[0]
 

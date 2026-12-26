@@ -1,0 +1,214 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.17.3",
+ "resource_changes": [
+  {
+   "address": "terraform_data.late",
+   "mode": "managed",
+   "type": "terraform_data",
+   "name": "late",
+   "provider_name": "terraform.io/builtin/terraform",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "input": null,
+     "output": null,
+     "store": null,
+     "triggers_replace": null
+    },
+    "after_unknown": {
+     "id": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "module.data.data.aws_vpc.read_late",
+   "module_address": "module.data",
+   "mode": "data",
+   "type": "aws_vpc",
+   "name": "read_late",
+   "provider_name": "registry.terraform.io/hashicorp/aws",
+   "change": {
+    "actions": [
+     "read"
+    ],
+    "before": null,
+    "after": {
+     "filter": [],
+     "timeouts": null
+    },
+    "after_unknown": {
+     "arn": true,
+     "cidr_block": true,
+     "cidr_block_associations": true,
+     "default": true,
+     "dhcp_options_id": true,
+     "enable_dns_hostnames": true,
+     "enable_dns_support": true,
+     "enable_network_address_usage_metrics": true,
+     "filter": [],
+     "id": true,
+     "instance_tenancy": true,
+     "ipv6_association_id": true,
+     "ipv6_cidr_block": true,
+     "ipv6_cidr_block_associations": true,
+     "main_route_table_id": true,
+     "network_firewall_association": true,
+     "owner_id": true,
+     "region": true,
+     "state": true,
+     "tags": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "cidr_block_associations": [],
+     "filter": [],
+     "ipv6_cidr_block_associations": [],
+     "network_firewall_association": [],
+     "tags": {}
+    }
+   },
+   "action_reason": "read_because_config_unknown"
+  },
+  {
+   "address": "module.data.aws_iam_role_policy_attachment.no_tags",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "aws_iam_role_policy_attachment",
+   "name": "no_tags",
+   "provider_name": "registry.terraform.io/hashicorp/aws",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "policy_arn": "arn:aws:iam::aws:policy/ReadOnlyAccess",
+     "role": "r"
+    },
+    "after_unknown": {
+     "id": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {},
+    "after_identity": {
+     "account_id": null,
+     "policy_arn": null,
+     "role": null
+    }
+   }
+  },
+  {
+   "address": "module.data.aws_sqs_queue.late",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "aws_sqs_queue",
+   "name": "late",
+   "provider_name": "registry.terraform.io/hashicorp/aws",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "content_based_deduplication": false,
+     "delay_seconds": 0,
+     "fifo_queue": false,
+     "kms_master_key_id": null,
+     "max_message_size": 262144,
+     "message_retention_seconds": 345600,
+     "name": "q2",
+     "receive_wait_time_seconds": 0,
+     "region": "us-east-1",
+     "timeouts": null,
+     "visibility_timeout_seconds": 30
+    },
+    "after_unknown": {
+     "arn": true,
+     "deduplication_scope": true,
+     "fifo_throughput_limit": true,
+     "id": true,
+     "kms_data_key_reuse_period_seconds": true,
+     "name_prefix": true,
+     "policy": true,
+     "redrive_allow_policy": true,
+     "redrive_policy": true,
+     "sqs_managed_sse_enabled": true,
+     "tags": true,
+     "tags_all": true,
+     "url": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "tags": {},
+     "tags_all": {}
+    },
+    "after_identity": {
+     "url": null
+    }
+   }
+  },
+  {
+   "address": "module.data.aws_sqs_queue.plain",
+   "module_address": "module.data",
+   "mode": "managed",
+   "type": "aws_sqs_queue",
+   "name": "plain",
+   "provider_name": "registry.terraform.io/hashicorp/aws",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "content_based_deduplication": false,
+     "delay_seconds": 0,
+     "fifo_queue": false,
+     "kms_master_key_id": null,
+     "max_message_size": 262144,
+     "message_retention_seconds": 345600,
+     "name": "q",
+     "receive_wait_time_seconds": 0,
+     "region": "us-east-1",
+     "tags": null,
+     "tags_all": {
+      "app": "orders",
+      "owner": "team-orders"
+     },
+     "timeouts": null,
+     "visibility_timeout_seconds": 30
+    },
+    "after_unknown": {
+     "arn": true,
+     "deduplication_scope": true,
+     "fifo_throughput_limit": true,
+     "id": true,
+     "kms_data_key_reuse_period_seconds": true,
+     "name_prefix": true,
+     "policy": true,
+     "redrive_allow_policy": true,
+     "redrive_policy": true,
+     "sqs_managed_sse_enabled": true,
+     "tags_all": {},
+     "url": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "tags_all": {}
+    },
+    "after_identity": {
+     "url": null
+    }
+   }
+  }
+ ],
+ "timestamp": "2026-12-26T18:34:54Z",
+ "applyable": true,
+ "complete": true,
+ "errored": false
+}

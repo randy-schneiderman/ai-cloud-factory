@@ -1,0 +1,150 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.17.3",
+ "resource_changes": [
+  {
+   "address": "random_id.deposed",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "deposed",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "before": {
+     "b64_std": "IBed",
+     "b64_url": "IBed",
+     "byte_length": 3,
+     "dec": "2103197",
+     "hex": "20179d",
+     "id": "IBed",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": {
+     "b64_std": "IBed",
+     "b64_url": "IBed",
+     "byte_length": 3,
+     "dec": "2103197",
+     "hex": "20179d",
+     "id": "IBed",
+     "keepers": null,
+     "prefix": null
+    },
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "random_id.deposed",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "deposed",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "deposed": "299ac3c6",
+   "change": {
+    "actions": [
+     "delete"
+    ],
+    "before": {
+     "b64_std": "njA=",
+     "b64_url": "njA",
+     "byte_length": 2,
+     "dec": "40496",
+     "hex": "9e30",
+     "id": "njA",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": null,
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": false
+   }
+  },
+  {
+   "address": "terraform_data.after",
+   "mode": "managed",
+   "type": "terraform_data",
+   "name": "after",
+   "provider_name": "terraform.io/builtin/terraform",
+   "change": {
+    "actions": [
+     "delete",
+     "create"
+    ],
+    "before": {
+     "id": "80401655-6431-148f-3837-cb336ec9a029",
+     "input": null,
+     "output": null,
+     "store": null,
+     "triggers_replace": "IBed"
+    },
+    "after": {
+     "input": null,
+     "output": null,
+     "store": null,
+     "triggers_replace": "IBed"
+    },
+    "after_unknown": {
+     "id": true
+    },
+    "before_sensitive": {},
+    "after_sensitive": {}
+   },
+   "action_reason": "replace_because_tainted"
+  },
+  {
+   "address": "time_sleep.partly_known",
+   "mode": "managed",
+   "type": "time_sleep",
+   "name": "partly_known",
+   "provider_name": "registry.terraform.io/hashicorp/time",
+   "change": {
+    "actions": [
+     "delete",
+     "create"
+    ],
+    "before": {
+     "create_duration": "0s",
+     "destroy_duration": null,
+     "id": "2026-12-26T18:34:34Z",
+     "triggers": {
+      "a": "x"
+     }
+    },
+    "after": {
+     "create_duration": "0s",
+     "destroy_duration": null,
+     "triggers": {
+      "a": "x"
+     }
+    },
+    "after_unknown": {
+     "id": true,
+     "triggers": {
+      "b": true
+     }
+    },
+    "before_sensitive": {
+     "triggers": {}
+    },
+    "after_sensitive": {
+     "triggers": {}
+    },
+    "replace_paths": [
+     [
+      "triggers"
+     ]
+    ]
+   },
+   "action_reason": "replace_because_cannot_update"
+  }
+ ],
+ "timestamp": "2026-12-26T18:34:34Z",
+ "applyable": true,
+ "complete": true,
+ "errored": false
+}
