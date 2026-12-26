@@ -349,7 +349,7 @@ def test_guides_commands_build_the_same_subjects(factory_subjects):
               "TAG": f"v{__version__}"}
     for kind, subject in factory_subjects.items():
         [template] = re.findall(rf'^{kind}_SUB="([^"]+)"$', guide(), re.MULTILINE)
-        assert re.sub(r"\$(\w+)", lambda name: values[name[1]], template) == subject
+        assert re.sub(r"\$\{?(\w+)\}?", lambda name: values[name[1]], template) == subject
 
 
 def test_guide_asks_github_for_the_claims_that_deliver_asks_for(make_company, make_request):

@@ -19,16 +19,20 @@ test organization.
 - Organization owner rights, `gh` signed in, `git`, Python 3.11 or later.
 - The command line of your cloud, signed in with rights to create identities.
 
-The examples use an organization `acme` and aws. Set these once in your shell:
+The commands are written for bash. In zsh, the default shell on macOS, start `bash` first. The
+examples use an organization `acme` and aws. Set these once in your shell:
 
 ```sh
 ORG=acme
-CLOUD=aws                      # or azure, gcp
-FACTORY=cloud-factory          # the name of your mirror of the factory
-CATALOG=cloud-factory-catalog  # the name of your mirror of the catalog
-COMPANY="$FACTORY-company"     # fixed: the pipelines look for exactly this name
-TAG=v0.2.0                     # the factory release you use
+CLOUD=aws
+FACTORY=cloud-factory
+CATALOG=cloud-factory-catalog
+COMPANY="$FACTORY-company"
+TAG=v0.2.0
 ```
+
+`CLOUD` is `aws`, `azure` or `gcp`. `FACTORY` and `CATALOG` are the names of your mirrors, and
+`TAG` is the factory release you use. The pipelines look for exactly the name in `COMPANY`.
 
 ## The order
 
@@ -132,8 +136,9 @@ refuses the whole token and the job fails.
 
 1. Create each app. Install it on **Only select repositories**, as the table says. Add each team
    repo to the writer app when a team gets its first boundary.
-2. On each app's page, note the client ID and click **Generate a private key**. Keep the `.pem`
-   file only until you have stored it as a secret.
+2. On each app's page, note the client ID and click **Generate a private key**. Save them as
+   `reader.pem` and `writer.pem`. GitHub never gives a secret back, so delete `reader.pem` once
+   its secrets are set, and `writer.pem` once it is stored for your last cloud.
 3. Give the reader's ID and key to the company repo and every team repo, for example as
    organization secrets. Name them exactly like this:
 
@@ -144,7 +149,17 @@ refuses the whole token and the job fails.
      --repos "$COMPANY" < reader.pem
    ```
 
-   **Check:** `gh secret list --org "$ORG"`.
+   **Check:** `gh secret list --org "$ORG"` shows both. Then delete the key: `rm reader.pem`.
+
+   To give one more repo the two secrets later, add it to them. That needs no value, and keeps the
+   repos they have. Put the repo's name in place of `orders`:
+
+   ```sh
+   REPO_ID=$(gh api "repos/$ORG/orders" --jq .id)
+   for name in CLOUD_FACTORY_READER_APP_ID CLOUD_FACTORY_READER_KEY; do
+     gh api --method PUT "orgs/$ORG/actions/secrets/$name/repositories/$REPO_ID"
+   done
+   ```
 
 The writer's key goes in one place only, in [step 4](#4-environments-variables-and-secrets).
 
@@ -153,8 +168,17 @@ company spec, the requests and the catalog. Keep no secret in any of them.
 
 ## 3. Protect the branches and tags
 
+**Give write access to the company repo to the platform team only.** Whoever may write there may
+approve a pull request, so with others two of them could change what the whole organization may
+do. Check that the organization's base permission does not hand it out:
+`gh api "orgs/$ORG" --jq .default_repository_permission` must say `read` or `none`. You need two
+people in the platform team, since nobody approves their own change. A team does not open a pull
+request from a fork: a fork's run gets no secrets and no sign-in, so its check cannot pass. It
+asks the platform team for its request.
+
 1. `main` of the company repo. It needs a pull request with one review, a new push dismisses the
-   approval, and nobody pushes directly. **A merge is the approval**, so nobody may skip this:
+   approval, whoever pushed last may not be the one who approves, and nobody pushes directly. **A
+   merge is the approval**, so nobody may skip this:
 
    ```sh
    gh api --method POST "repos/$ORG/$COMPANY/rulesets" --input - <<'EOF'
@@ -165,7 +189,7 @@ company spec, the requests and the catalog. Keep no secret in any of them.
       {"type": "non_fast_forward"},
       {"type": "pull_request", "parameters": {
         "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true,
-        "require_code_owner_review": false, "require_last_push_approval": false,
+        "require_code_owner_review": false, "require_last_push_approval": true,
         "required_review_thread_resolution": false}}]}
    EOF
    ```
@@ -183,7 +207,9 @@ company spec, the requests and the catalog. Keep no secret in any of them.
    ```
 
 3. The release tags of both mirrors. Nobody may move or delete one, since identities trust the
-   factory by its tag and Terraform loads the catalog by its tags:
+   factory by its tag and Terraform loads the catalog by its tags. Only the organization's owners
+   may make one, so that no tag points at code that nobody reviewed. These are two rulesets,
+   since a bypass counts for every rule of its ruleset:
 
    ```sh
    for name in "$FACTORY" "$CATALOG"; do
@@ -192,10 +218,17 @@ company spec, the requests and the catalog. Keep no secret in any of them.
     "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
     "rules": [{"type": "update"}, {"type": "deletion"}]}
    EOF
+     gh api --method POST "repos/$ORG/$name/rulesets" --input - <<'EOF'
+   {"name": "new tags", "target": "tag", "enforcement": "active",
+    "bypass_actors": [{"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "always"}],
+    "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
+    "rules": [{"type": "creation"}]}
+   EOF
    done
    ```
 
-**Check:** `gh api "repos/$ORG/$COMPANY/rulesets" --jq '.[].name'` shows both. Then try
+**Check:** `gh api "repos/$ORG/$COMPANY/rulesets" --jq '.[].name'` shows both, and the same
+for each mirror. Then try
 `git push origin main` with a test commit. It must be refused.
 
 ## 4. Environments, variables and secrets
@@ -239,8 +272,9 @@ The variables, the same names in both environments, with each identity's own val
    ```sh
    gh secret set WRITER_APP_ID --repo "$ORG/$COMPANY" --env "factory-apply-$CLOUD" --body "<writer client ID>"
    gh secret set WRITER_KEY --repo "$ORG/$COMPANY" --env "factory-apply-$CLOUD" < writer.pem
-   rm reader.pem writer.pem
    ```
+
+   For another cloud, do the same with its environment. After the last one, `rm writer.pem`.
 
 3. Set the variables after [step 5](#5-the-two-cloud-identities), once for each environment:
 
@@ -284,9 +318,12 @@ Build your two subjects. The IDs are GitHub's numbers for the organization and t
 ```sh
 ORG_ID=$(gh api "repos/$ORG/$COMPANY" --jq .owner.id)
 COMPANY_ID=$(gh api "repos/$ORG/$COMPANY" --jq .id)
-PLAN_SUB="repo:$ORG@$ORG_ID/$COMPANY@$COMPANY_ID:environment:factory-plan-$CLOUD:job_workflow_ref:$ORG/$FACTORY/.github/workflows/factory-check.yml@refs/tags/$TAG:runner_environment:github-hosted"
-APPLY_SUB="repo:$ORG@$ORG_ID/$COMPANY@$COMPANY_ID:environment:factory-apply-$CLOUD:job_workflow_ref:$ORG/$FACTORY/.github/workflows/factory-apply.yml@refs/tags/$TAG:runner_environment:github-hosted"
+PLAN_SUB="repo:$ORG@$ORG_ID/$COMPANY@${COMPANY_ID}:environment:factory-plan-${CLOUD}:job_workflow_ref:$ORG/$FACTORY/.github/workflows/factory-check.yml@refs/tags/${TAG}:runner_environment:github-hosted"
+APPLY_SUB="repo:$ORG@$ORG_ID/$COMPANY@${COMPANY_ID}:environment:factory-apply-${CLOUD}:job_workflow_ref:$ORG/$FACTORY/.github/workflows/factory-apply.yml@refs/tags/${TAG}:runner_environment:github-hosted"
+printf '%s\n' "$PLAN_SUB" "$APPLY_SUB"
 ```
+
+**Check:** compare the two lines that this prints with the table, character by character.
 
 For `acme` with organization ID 1234567 and company repo ID 2345678, on aws, they are:
 
@@ -324,7 +361,7 @@ Run these in the organization's management account.
    trust() {
      cat <<EOF
    {"Version": "2012-10-17", "Statement": [{"Effect": "Allow",
-     "Principal": {"Federated": "arn:aws:iam::$ACCOUNT:oidc-provider/token.actions.githubusercontent.com"},
+     "Principal": {"Federated": "arn:aws:iam::${ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"},
      "Action": "sts:AssumeRoleWithWebIdentity",
      "Condition": {"StringEquals": {
        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
@@ -442,7 +479,7 @@ Run these for the project of the factory's identity. Set `PROJECT` and `POOL`.
      gcloud iam service-accounts add-iam-policy-binding \
        "factory-$kind@$PROJECT.iam.gserviceaccount.com" --project "$PROJECT" \
        --role roles/iam.workloadIdentityUser \
-       --member "principal://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/subject/$COMPANY_ID:factory-$kind-$CLOUD"
+       --member "principal://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/subject/${COMPANY_ID}:factory-$kind-$CLOUD"
    done
    ```
 
@@ -553,22 +590,37 @@ later pull request that adds or changes a catalog source.
    **Check:** the run's summary shows `foundation: applied`. In the cloud, the places of
    `hierarchy` exist.
 
+   **Now let `main` require the check**, so that nobody merges a pull request whose check failed,
+   or one that was not checked together with what `main` got meanwhile. Not earlier: before the
+   first apply that succeeds, the check may fail on azure and gcp. GitHub names the check after
+   the jobs that ran. Copy the name exactly as the pull request shows it, one for each cloud:
+
+   ```sh
+   gh api --method POST "repos/$ORG/$COMPANY/rulesets" --input - <<'EOF'
+   {"name": "main check", "target": "branch", "enforcement": "active", "bypass_actors": [],
+    "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+    "rules": [{"type": "required_status_checks", "parameters": {
+      "strict_required_status_checks_policy": true,
+      "required_status_checks": [{"context": "<name of the check>"}]}}]}
+   EOF
+   ```
+
+   Add the check of a further cloud only after that cloud's first `foundation: applied`.
+
    If `list` or `foundation` stops and says the writer app's key does not reach this workflow,
    although you set both secrets, GitHub did not give the called job the environment's secrets. See
    [When a run fails](#when-a-run-fails).
 
 3. Ask the first team for its repo's numeric IDs, and warn them before you approve the request
-   (see [What a team sees](#what-a-team-sees)). Add the team repo to the writer app, and to the
-   reader secrets:
+   (see [What a team sees](#what-a-team-sees)):
 
    ```sh
    gh api "repos/$ORG/orders" --jq '.owner.id, .id'
-   gh secret set CLOUD_FACTORY_READER_APP_ID --org "$ORG" --visibility selected \
-     --repos "$COMPANY,orders" --body "<reader client ID>"
    ```
 
-   Do the same for `CLOUD_FACTORY_READER_KEY`. A command with `--repos` replaces the list, so name
-   every repo.
+   Add the team repo to the writer app, and to the two reader secrets
+   ([the commands](#2-the-two-github-apps)). Do not use `gh secret set --repos` for that: it
+   replaces the list of repos and needs the key again.
 
 4. In a pull request, add the request as `aws/requests/orders.yaml`
    ([format](../README.md#2-check-the-requests)). Read the plan in the check's summary, then merge.
@@ -614,7 +666,8 @@ Exceptions are in `<cloud>/company.yaml`. Each has a last day.
    Either make sure nothing relies on it, or move `expires` in a pull request merged by that day.
 2. The first run after that day, at the latest the nightly one, puts the guardrail back, although
    nobody merged anything. Until that run is done, the cloud may still allow what the exception
-   allowed. If it fails, stops or does not run, you get an issue **Guardrail still off**.
+   allowed. If the boundary's job fails, stops or does not run, the `report` job of that run opens
+   an issue **Guardrail still off**. See [which issues come](#when-the-factory-cannot-run).
 3. If putting it back removes something, the run stops for [approval](#approving-a-removal). Two
    cases do:
    - **aws, an opt-in region.** When an exception that allowed a region outside the always-on ones
@@ -631,7 +684,8 @@ that boundary.
 
 A release changes the subject, since it names the factory's tag. Do the steps in this order.
 
-1. Copy the new tags to both mirrors ([step 1](#1-mirrors-and-the-companys-repo)), and read the
+1. Copy the new tags to both mirrors ([step 1](#1-mirrors-and-the-companys-repo)), as an
+   organization owner, and read the
    release notes of the factory and the catalog.
 2. **Add the new subject to both cloud identities** next to the old one, before anything else:
    on aws a second value in the `StringEquals` of `sub`, on azure a second federated credential,
@@ -657,6 +711,17 @@ A team has one workflow file for all its environments. When the factory delivers
 environment, the others cannot sign in until their boundaries are applied too. A release may also
 change a catalog item: see the catalog's READMEs, also for gcp's **When you upgrade**.
 
+## Do not delete or rename a request yet
+
+Retiring a boundary is not built. Do not delete or rename a request, an app or an environment, and
+do not change `naming`: each makes the factory forget the boundaries it built under the old names.
+Nothing is removed in the cloud. The factory no longer runs them: drift is not put back, and an
+exception that ends stays in force there.
+
+If it happens, the check of the pull request names them under **Boundaries with no request**, and
+the run opens an issue for each: **No request for boundary `<id>` any more**. Put the request
+back as it was. The issue comes only while all requests can be read and are valid.
+
 ## When a run fails
 
 Read the run's summary first. The `report` job lists each root as `applied`, `stopped`, `failed` or
@@ -669,12 +734,31 @@ A boundary that failed stays due: the next merge or nightly run takes it again. 
 |---|---|
 | the writer app's key does not reach this workflow | Check the two secrets in `factory-apply-<cloud>`. If they are there, the called job did not get them. Replace the `secrets:` block of the `apply` job by `secrets: inherit`. It hands your factory mirror all secrets the company repo can see. That is acceptable because you control the mirror and its tags, and the writer's key stays in the environment |
 | sign-in fails | Compare the subject with the identity's trust: letter case, IDs, tag, environment. See [the subjects](#the-subjects) |
-| `applied, but not handed over` or `handoff is not delivered` | Usually the writer app is not installed on the team repo, or lacks a permission. The next run tries again |
+| `applied, but not handed over` or `applied, but its handoff is not delivered` | Usually the writer app is not installed on the team repo, or lacks a permission. The run fails for that boundary only, and the next one tries again |
 | a boundary `stopped` | [Approve or refuse](#approving-a-removal) |
 | the state is locked | A run that was killed leaves a lock. Remove it with `terraform force-unlock` after you are sure no run works on it |
 | an azure `boundary` says a lock or role "already exists" | [A run that stopped half way](https://github.com/randy-schneiderman/cloud-factory-catalog/blob/main/azure/solutions/boundary/README.md#a-run-that-stopped-half-way) |
 | an aws apply fails after about an hour | The factory asks for the default session of one hour, so a longer maximum on the role does not help by itself, and the `boundary` root signs in through a second role, which AWS limits to one hour. Run again: it goes on where it stopped |
 | `requests` problems and nothing runs | Fix the request or the spec. One bad file stops the whole cloud |
+
+### When the factory cannot run
+
+The `report` job needs neither the catalogs nor Terraform. So it still opens its issues when a
+catalog cannot be cloned or a job failed. When `<cloud>/company.yaml` cannot be used, because it
+cannot be read, is not valid or is for another release, it opens one issue, **The factory cannot
+run for `<cloud>`**, and no other: nothing then says which exception has ended.
+
+Some failures leave only a red run, which GitHub reports by its own notifications and nothing
+else:
+
+- the `report` job cannot start, or stops before its last step: GitHub or its runners are down, the
+  reader app cannot reach the factory mirror or the company repo, the Python packages cannot be
+  installed
+- the writer's key is missing or no longer valid, or the writer app lacks a permission
+- GitHub refuses the issue
+- the workflow does not run at all, or the run is cancelled
+
+So watch for red runs of the workflow.
 
 A run waits for the one before it. A push that arrives while a run works takes the place of a
 waiting nightly run, so a full run can be missed for a day.
