@@ -1,0 +1,407 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.17.3",
+ "resource_changes": [
+  {
+   "address": "random_id.deleted",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "deleted",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "change": {
+    "actions": [
+     "delete"
+    ],
+    "before": {
+     "b64_std": "Uzc=",
+     "b64_url": "Uzc",
+     "byte_length": 2,
+     "dec": "21303",
+     "hex": "5337",
+     "id": "Uzc",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": null,
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": false
+   },
+   "action_reason": "delete_because_no_resource_config"
+  },
+  {
+   "address": "random_id.forgotten",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "forgotten",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "change": {
+    "actions": [
+     "forget"
+    ],
+    "before": {
+     "b64_std": "oHo=",
+     "b64_url": "oHo",
+     "byte_length": 2,
+     "dec": "41082",
+     "hex": "a07a",
+     "id": "oHo",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": null,
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": false
+   },
+   "action_reason": "delete_because_no_resource_config"
+  },
+  {
+   "address": "random_id.imported",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "imported",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "before": {
+     "b64_std": "q83v",
+     "b64_url": "q83v",
+     "byte_length": 3,
+     "dec": "11259375",
+     "hex": "abcdef",
+     "id": "q83v",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": {
+     "b64_std": "q83v",
+     "b64_url": "q83v",
+     "byte_length": 3,
+     "dec": "11259375",
+     "hex": "abcdef",
+     "id": "q83v",
+     "keepers": null,
+     "prefix": null
+    },
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": {},
+    "importing": {
+     "id": "q83v"
+    }
+   }
+  },
+  {
+   "address": "random_id.kept",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "kept",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "before": {
+     "b64_std": "7F0=",
+     "b64_url": "7F0",
+     "byte_length": 2,
+     "dec": "60509",
+     "hex": "ec5d",
+     "id": "7F0",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": {
+     "b64_std": "7F0=",
+     "b64_url": "7F0",
+     "byte_length": 2,
+     "dec": "60509",
+     "hex": "ec5d",
+     "id": "7F0",
+     "keepers": null,
+     "prefix": null
+    },
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "random_id.new_first",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "new_first",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "change": {
+    "actions": [
+     "create",
+     "delete"
+    ],
+    "before": {
+     "b64_std": "y7o=",
+     "b64_url": "y7o",
+     "byte_length": 2,
+     "dec": "52154",
+     "hex": "cbba",
+     "id": "y7o",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": {
+     "byte_length": 3,
+     "keepers": null,
+     "prefix": null
+    },
+    "after_unknown": {
+     "b64_std": true,
+     "b64_url": true,
+     "dec": true,
+     "hex": true,
+     "id": true
+    },
+    "before_sensitive": {},
+    "after_sensitive": {},
+    "replace_paths": [
+     [
+      "byte_length"
+     ]
+    ]
+   },
+   "action_reason": "replace_because_cannot_update"
+  },
+  {
+   "address": "random_id.new_name",
+   "previous_address": "random_id.old_name",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "new_name",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "before": {
+     "b64_std": "Sq8=",
+     "b64_url": "Sq8",
+     "byte_length": 2,
+     "dec": "19119",
+     "hex": "4aaf",
+     "id": "Sq8",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": {
+     "b64_std": "Sq8=",
+     "b64_url": "Sq8",
+     "byte_length": 2,
+     "dec": "19119",
+     "hex": "4aaf",
+     "id": "Sq8",
+     "keepers": null,
+     "prefix": null
+    },
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "random_id.replaced",
+   "mode": "managed",
+   "type": "random_id",
+   "name": "replaced",
+   "provider_name": "registry.terraform.io/hashicorp/random",
+   "change": {
+    "actions": [
+     "delete",
+     "create"
+    ],
+    "before": {
+     "b64_std": "Bwc=",
+     "b64_url": "Bwc",
+     "byte_length": 2,
+     "dec": "1799",
+     "hex": "0707",
+     "id": "Bwc",
+     "keepers": null,
+     "prefix": null
+    },
+    "after": {
+     "byte_length": 3,
+     "keepers": null,
+     "prefix": null
+    },
+    "after_unknown": {
+     "b64_std": true,
+     "b64_url": true,
+     "dec": true,
+     "hex": true,
+     "id": true
+    },
+    "before_sensitive": {},
+    "after_sensitive": {},
+    "replace_paths": [
+     [
+      "byte_length"
+     ]
+    ]
+   },
+   "action_reason": "replace_because_cannot_update"
+  },
+  {
+   "address": "terraform_data.deposed",
+   "mode": "managed",
+   "type": "terraform_data",
+   "name": "deposed",
+   "provider_name": "terraform.io/builtin/terraform",
+   "change": {
+    "actions": [
+     "create",
+     "delete"
+    ],
+    "before": {
+     "id": "17fc847d-1efe-50ab-2f37-fcf8c2edec0c",
+     "input": null,
+     "output": null,
+     "store": null,
+     "triggers_replace": "1"
+    },
+    "after": {
+     "input": null,
+     "output": null,
+     "store": null,
+     "triggers_replace": "2"
+    },
+    "after_unknown": {
+     "id": true
+    },
+    "before_sensitive": {},
+    "after_sensitive": {},
+    "replace_paths": [
+     [
+      "triggers_replace"
+     ]
+    ]
+   },
+   "action_reason": "replace_because_cannot_update"
+  },
+  {
+   "address": "terraform_data.replaced",
+   "mode": "managed",
+   "type": "terraform_data",
+   "name": "replaced",
+   "provider_name": "terraform.io/builtin/terraform",
+   "change": {
+    "actions": [
+     "delete",
+     "create"
+    ],
+    "before": {
+     "id": "fc868840-1501-9be9-055d-15a4c1cc4a78",
+     "input": null,
+     "output": null,
+     "store": null,
+     "triggers_replace": "1"
+    },
+    "after": {
+     "input": null,
+     "output": null,
+     "store": null,
+     "triggers_replace": "2"
+    },
+    "after_unknown": {
+     "id": true
+    },
+    "before_sensitive": {},
+    "after_sensitive": {},
+    "replace_paths": [
+     [
+      "triggers_replace"
+     ]
+    ]
+   },
+   "action_reason": "replace_because_cannot_update"
+  },
+  {
+   "address": "terraform_data.updated",
+   "mode": "managed",
+   "type": "terraform_data",
+   "name": "updated",
+   "provider_name": "terraform.io/builtin/terraform",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "before": {
+     "id": "e2a5ca38-8e44-8ddf-d218-3a7d70a3ba13",
+     "input": "1",
+     "output": "1",
+     "store": null,
+     "triggers_replace": null
+    },
+    "after": {
+     "id": "e2a5ca38-8e44-8ddf-d218-3a7d70a3ba13",
+     "input": "2",
+     "store": null,
+     "triggers_replace": null
+    },
+    "after_unknown": {
+     "output": true
+    },
+    "before_sensitive": {},
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "time_sleep.replaced",
+   "mode": "managed",
+   "type": "time_sleep",
+   "name": "replaced",
+   "provider_name": "registry.terraform.io/hashicorp/time",
+   "change": {
+    "actions": [
+     "delete",
+     "create"
+    ],
+    "before": {
+     "create_duration": "0s",
+     "destroy_duration": null,
+     "id": "2026-12-26T18:33:46Z",
+     "triggers": {
+      "a": "1"
+     }
+    },
+    "after": {
+     "create_duration": "0s",
+     "destroy_duration": null,
+     "triggers": {
+      "a": "2"
+     }
+    },
+    "after_unknown": {
+     "id": true,
+     "triggers": {}
+    },
+    "before_sensitive": {
+     "triggers": {}
+    },
+    "after_sensitive": {
+     "triggers": {}
+    },
+    "replace_paths": [
+     [
+      "triggers"
+     ]
+    ]
+   },
+   "action_reason": "replace_because_cannot_update"
+  }
+ ],
+ "timestamp": "2026-12-26T18:33:48Z",
+ "applyable": false,
+ "complete": false,
+ "errored": true
+}

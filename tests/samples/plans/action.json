@@ -1,0 +1,110 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.17.3",
+ "resource_changes": [
+  {
+   "address": "aws_sqs_queue.q",
+   "mode": "managed",
+   "type": "aws_sqs_queue",
+   "name": "q",
+   "provider_name": "registry.terraform.io/hashicorp/aws",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "content_based_deduplication": false,
+     "delay_seconds": 0,
+     "fifo_queue": false,
+     "kms_master_key_id": null,
+     "max_message_size": 262144,
+     "message_retention_seconds": 345600,
+     "name": "q",
+     "receive_wait_time_seconds": 0,
+     "region": "us-east-1",
+     "timeouts": null,
+     "visibility_timeout_seconds": 30
+    },
+    "after_unknown": {
+     "arn": true,
+     "deduplication_scope": true,
+     "fifo_throughput_limit": true,
+     "id": true,
+     "kms_data_key_reuse_period_seconds": true,
+     "name_prefix": true,
+     "policy": true,
+     "redrive_allow_policy": true,
+     "redrive_policy": true,
+     "sqs_managed_sse_enabled": true,
+     "tags": true,
+     "tags_all": true,
+     "url": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {
+     "tags": {},
+     "tags_all": {}
+    },
+    "after_identity": {
+     "url": null
+    }
+   }
+  },
+  {
+   "address": "terraform_data.a",
+   "mode": "managed",
+   "type": "terraform_data",
+   "name": "a",
+   "provider_name": "terraform.io/builtin/terraform",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "input": "x",
+     "store": null,
+     "triggers_replace": null
+    },
+    "after_unknown": {
+     "id": true,
+     "output": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {}
+   }
+  }
+ ],
+ "action_invocations": [
+  {
+   "address": "action.aws_lambda_invoke.run",
+   "type": "aws_lambda_invoke",
+   "name": "run",
+   "config_values": {
+    "client_context": null,
+    "function_name": "f",
+    "invocation_type": null,
+    "log_type": null,
+    "payload": "{}",
+    "qualifier": null,
+    "region": null,
+    "tenant_id": null
+   },
+   "config_sensitive": {},
+   "config_unknown": {},
+   "provider_name": "registry.terraform.io/hashicorp/aws",
+   "lifecycle_action_trigger": {
+    "triggering_resource_address": "terraform_data.a",
+    "action_trigger_event": "AfterCreate",
+    "action_trigger_block_index": 0,
+    "actions_list_index": 0,
+    "on_failure": "ActionOnFailureHalt"
+   }
+  }
+ ],
+ "timestamp": "2026-12-26T18:33:28Z",
+ "applyable": true,
+ "complete": true,
+ "errored": false
+}
