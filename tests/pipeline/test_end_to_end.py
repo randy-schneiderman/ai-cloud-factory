@@ -439,7 +439,7 @@ class World:
 
     def check_arguments(self, job, base):
         """The command line of `pipeline check`. `base` is a checkout of main."""
-        return ["check", *job.options]
+        return ["check", *job.options, "--base", str(base)]
 
     def check(self, changes):
         """factory-check on a pull request with these files, which is then merged."""
