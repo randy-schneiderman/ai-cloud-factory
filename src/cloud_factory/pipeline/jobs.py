@@ -18,7 +18,7 @@ from ..boundaries import Boundary
 from ..documents import dump_yaml
 from ..errors import SpecError
 from ..handoff import build_handoff
-from ..inputs import foundation_parts, gather, output_values, place_ids, read_catalog
+from ..inputs import company_at, foundation_parts, gather, output_values, place_ids, read_catalog
 from ..render import render_account, render_boundary, render_foundation, to_tf_json
 from . import common
 from .approvals import needs_approval
@@ -47,9 +47,43 @@ def _source_problems(company):
 
 
 @guarded
+def _sources_on_main(base, name):
+    """The name and address of each catalog in the settings `name` of the checkout `base`."""
+    if not is_plain(base, name):
+        return []
+    sources = company_at(base / name)["catalog"]["sources"]
+    return [(source["name"], source["url"]) for source in sources]
+
+
+def _new_sources(job, base):
+    """The catalogs of `job` that main does not name, each with the same name and address. All of
+    them when main's settings are missing or cannot be read or checked."""
+    try:
+        known = _sources_on_main(base, f"{job.cloud}/company.yaml")
+    except SpecError:
+        known = []
+    return [source for source in job.company["catalog"]["sources"]
+            if (source["name"], source["url"]) not in known]
+
+
+def _not_planned(new):
+    """What `check` shows in place of the plans."""
+    return "\n".join([
+        "## Cloud factory: what merging this would do", "",
+        "Nothing was planned here. Planning runs the code of the catalogs, and main does not "
+        "name these yet, or its settings cannot be read and checked:", "",
+        *(f"- {as_code(source['name'])}: {as_code(source['url'])}" for source in new), "",
+        "The specs were checked. The plan comes after the merge."]) + "\n"
+
+
+@guarded
 def check(args) -> str:
     """Check the specs and show what a merge would do to the foundation and the accounts. This
-    only reads, without a lock: the identity of a pull request may not write."""
+    only reads, without a lock: the identity of a pull request may not write.
+
+    Terraform loads the catalogs' modules, which can run code. So nothing is planned unless main,
+    which was approved, names every catalog.
+    """
     job = begin(args)
     problems = _source_problems(job.company)
     try:
@@ -62,6 +96,9 @@ def check(args) -> str:
         raise SpecError(problems)
     foundation = to_tf_json(render_foundation(job.company, approved, documents))
     wanted = due(job.company, boundaries, approved, job.records, job.today, everything=False)
+    new = _new_sources(job, args.base)
+    if new:
+        return _not_planned(new)
     parts = [["## Cloud factory: what merging this would do", "",
               "What a plan would delete, replace or forget needs a second approval after the "
               "merge."]]

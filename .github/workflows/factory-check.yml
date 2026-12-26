@@ -1,8 +1,9 @@
 # Called by the company repo on a pull request. Checks the specs and shows what a merge would do.
 #
 # Nobody has approved what it reads. The commands are the factory's own at its release, and from the
-# company repo only data is read. But that data names the catalogs, and Terraform loads their
-# modules for the plan. So the identity may only read, and no key that may write is here.
+# company repo only data is read. That data names the catalogs, and Terraform runs what their
+# modules say. So a new catalog is only read as data, and nothing is planned unless main names every
+# one. Even so the identity may only read, and no key that may write is here.
 #
 # Not proven live. Every job starts with the same steps. They are repeated, because an action would
 # have to be named by its repository, which is another one for each company.
@@ -108,6 +109,13 @@ jobs:
         with:
           path: company
           persist-credentials: false
+      - name: Check out the company repo's main
+        # For the catalogs that somebody approved. Only data is read from it.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          path: base
+          persist-credentials: false
       - name: Check out what the factory published
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,7 +187,7 @@ jobs:
           status=0
           "$RUNNER_TEMP/python/bin/python" -P -m cloud_factory.cli \
             pipeline check --company-folder company --published published --cloud="$CLOUD" \
-            --catalogs catalogs \
+            --catalogs catalogs --base base \
             2>&1 >"$RUNNER_TEMP/summary.md" || status=$?
           printf '\n::%s::\n' "$stop"
           # Also when it failed. GitHub takes no more than 1 MiB.

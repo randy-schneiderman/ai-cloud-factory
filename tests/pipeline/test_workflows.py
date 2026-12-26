@@ -27,6 +27,11 @@ ACTIONS = {
     "actions/download-artifact": ("9000827ccba6bdab643e8b6fd33ac0654aef8333", "v8.0.2")}
 READER, WRITER = "ghs_reader0token", "ghs_writer0token"
 GITHUB = "https://github.com/"
+# The first step of the jobs that come before `boundary`, and all that it is told of the writer key.
+GUARD = "Check that the writer key reaches this workflow"
+GUARDED = (("factory-apply", "list"), ("factory-apply", "foundation"))
+HAS = {"HAS_WRITER_APP_ID": "${{ secrets.WRITER_APP_ID != '' }}",
+       "HAS_WRITER_KEY": "${{ secrets.WRITER_KEY != '' }}"}
 
 
 def text_of(name):
@@ -57,6 +62,12 @@ def steps(name, job, action=None):
 def step(name, job, title):
     found, = (step for step in steps(name, job) if step["name"] == title)
     return found
+
+
+def unguarded(name, job_name):
+    """The steps of a job but the guard, which has tests of its own."""
+    return [one for one in steps(name, job_name)
+            if (name, job_name) not in GUARDED or one["name"] != GUARD]
 
 
 def strings(node):
@@ -146,14 +157,15 @@ def test_every_job_names_its_environment():
 def test_the_writer_key_is_only_in_the_jobs_that_need_it():
     for name in ("factory-check", "app-deploy"):
         assert "writer" not in text_of(name).lower()
-    having = {job_name for _, job_name, job in jobs()
-              if any("secrets.WRITER" in text for text in strings(job))}
+    having = {job_name for name, job_name, job in jobs()
+              if any("secrets.WRITER" in text for text in strings(
+                  {**job, "steps": unguarded(name, job_name)}))}
     assert having == {"boundary", "report"}
 
 
 def test_a_secret_goes_to_the_action_that_makes_a_token_and_nowhere_else():
     for name, job_name, job in jobs():
-        for one in job["steps"]:
+        for one in unguarded(name, job_name):
             rest = {key: value for key, value in one.items() if key != "with"}
             if "create-github-app-token@" not in one.get("uses", ""):
                 rest = one
@@ -265,7 +277,8 @@ def test_every_checkout(workflow):
                "ref": claims % "factory_commit", "token": reader}
     theirs = {"repository": claims % "company_repo", "token": reader}
     wanted = {
-        "factory-check": [factory, {"path": "company"}, published],
+        "factory-check": [factory, {"path": "company"},
+                          {"path": "base", "ref": "refs/heads/main"}, published],
         "factory-apply": [factory, {"path": "company", "ref": "refs/heads/main"}, published],
         "app-deploy": [factory, {**theirs, "path": "company", "ref": "refs/heads/main"},
                        {**theirs, **published}, {"path": "team"}]}[workflow]
@@ -282,8 +295,36 @@ COMMON = ("Read who called from GitHub's token", "Make the reader's token",
 def test_every_job_starts_the_same_way():
     starts = [[step(name, job, title) for title in COMMON] for name, job, _ in jobs()]
     assert all(start == starts[0] for start in starts)
-    apply = [steps("factory-apply", job)[:7] for job in load("factory-apply")["jobs"]]
+    apply = [unguarded("factory-apply", job)[:7] for job in load("factory-apply")["jobs"]]
     assert all(start == apply[0] for start in apply)
+
+
+def test_the_writer_key_is_looked_for_before_anything_else():
+    found = {(name, job_name): [one["name"] for one in job["steps"]].count(GUARD)
+             for name, job_name, job in jobs()}
+    assert found == {key: int(key in GUARDED) for key in found}
+    first = [steps(*key)[0] for key in GUARDED]
+    assert first[0] == first[1]
+    # Whether each secret is there, and nothing of what it holds.
+    assert set(first[0]) == {"name", "env", "run"} and first[0]["name"] == GUARD
+    assert first[0]["env"] == HAS
+    assert "${{" not in first[0]["run"]
+
+
+@pytest.mark.parametrize("job", ["list", "foundation"])
+@pytest.mark.parametrize("app_id, key", [("true", "false"), ("false", "true"),
+                                         ("false", "false"), ("", ""), ("true", "true")])
+def test_a_writer_key_that_does_not_arrive_stops_the_job(shell, job, app_id, key):
+    done = shell.run(step("factory-apply", job, GUARD), HAS_WRITER_APP_ID=app_id,
+                     HAS_WRITER_KEY=key)
+    if (app_id, key) == ("true", "true"):
+        assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+        return
+    assert done.returncode == 1
+    said, = done.stdout.splitlines()
+    assert said.startswith("::error::")
+    for word in ("factory-apply-<cloud>", "WRITER_APP_ID", "WRITER_KEY"):
+        assert word in said
 
 
 def test_when_each_job_of_an_apply_runs():
@@ -603,6 +644,8 @@ def test_each_step_starts_its_command(shell, monkeypatch, run):
     assert (args.cloud, str(args.company_folder), str(args.published)) == (
         "aws", "company", "published")
     assert args.catalog == {"public": Path("catalogs/public")}
+    if command == "check":
+        assert str(args.base) == "base"
     for name, value in more.items():
         assert getattr(args, name) == value
     env = shell.noted()["env"]

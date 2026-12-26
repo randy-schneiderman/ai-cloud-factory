@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import pytest
 
+from cloud_factory.cli import main
 from cloud_factory.documents import dump_yaml, load_yaml
 from cloud_factory.pipeline import common
 from stand_ins import (CLOUDS, DEV, IDENTITY, PROD, SECRET, SUBSCRIPTION, aws, azure, catalogs,
@@ -404,6 +405,120 @@ def test_check_tells_every_problem_of_the_files(aws):
     assert "catalog.sources[0].url: must start with https://" in err
     assert "aws/requests/orders.yaml: region: eu-west-9" in err
     assert "aws/approvals.yaml: approve: is required" in err
+
+
+# ---- check: only the catalogs that main names are planned ----
+
+def source(name, repo):
+    return {"name": name, "url": f"https://github.com/acme/{repo}.git"}
+
+
+PUBLIC, TEAMS = source("public", "catalog"), source("teams", "teams-catalog")
+
+
+def sources(world, *found, main=None):
+    """The pull request names `found`, and main names `main`, or the public catalog alone."""
+    world.doc["catalog"]["sources"] = list(main or [PUBLIC])
+    world.save()
+    world.merge()
+    world.doc["catalog"]["sources"] = list(found)
+    world.save()
+
+
+@pytest.fixture
+def may_not_sign_in(monkeypatch):
+    def refuse(*_):
+        raise AssertionError("signed in")
+    monkeypatch.setattr(common, "signed_in", refuse)
+    for name in IDENTITY:
+        monkeypatch.delenv(name)
+
+
+def planned_nothing(world, *new):
+    code, out, err = world.run("check")
+    assert (code, err) == (0, "")
+    assert world.events == [] and world.terraforms == []
+    assert "Nothing was planned" in out and "The plan comes after the merge" in out
+    listed = [line for line in out.splitlines() if line.startswith("- ")]
+    assert listed == [f"- `{one['name']}`: `{one['url']}`" for one in new]
+    assert "to make" not in out
+
+
+@pytest.mark.parametrize("found, main", [
+    ([PUBLIC], [PUBLIC]),
+    ([PUBLIC, TEAMS], [TEAMS, PUBLIC]),
+    ([PUBLIC], [PUBLIC, TEAMS])])  # one taken away
+def test_check_plans_when_main_names_every_catalog(aws, found, main):
+    sources(aws, *found, main=main)
+    code, out, err = aws.run("check")
+    assert (code, err) == (0, "") and "Nothing was planned" not in out
+    assert ("plan", "foundation", False) in aws.events
+    assert ("plan", ACCOUNT, False) in aws.events
+
+
+@pytest.mark.parametrize("found, main, new", [
+    ([PUBLIC, TEAMS], [PUBLIC], [TEAMS]),
+    ([PUBLIC, source("again", "catalog")], [PUBLIC], [source("again", "catalog")]),
+    ([source("public", "evil")], [PUBLIC], [source("public", "evil")]),
+    ([source("public", "Catalog")], [PUBLIC], [source("public", "Catalog")]),
+    ([{"name": "public", "url": PUBLIC["url"].removesuffix(".git")}], [PUBLIC],
+     [{"name": "public", "url": PUBLIC["url"].removesuffix(".git")}]),
+    ([source("public", "teams-catalog"), source("teams", "catalog")], [PUBLIC, TEAMS],
+     [source("public", "teams-catalog"), source("teams", "catalog")])],
+    ids=["new", "new-name", "changed-address", "case", "no-suffix", "swapped-names"])
+def test_check_plans_nothing_with_a_catalog_main_does_not_name(aws, may_not_sign_in, found, main,
+                                                               new):
+    sources(aws, *found, main=main)
+    planned_nothing(aws, *new)
+
+
+@pytest.mark.parametrize("how", ["no-folder", "no-cloud", "no-file", "another-cloud",
+                                 "not-yaml", "not-settings", "another-release", "link",
+                                 "folder-link", "not-text"])
+def test_check_plans_nothing_without_settings_on_main(aws, may_not_sign_in, how):
+    spec = aws.base / "aws" / "company.yaml"
+    if how == "no-folder":
+        shutil.rmtree(aws.base)
+    elif how == "no-cloud":
+        shutil.rmtree(aws.base / "aws")
+    elif how == "no-file":
+        spec.unlink()
+    elif how == "another-cloud":
+        (aws.base / "aws").rename(aws.base / "gcp")
+    elif how == "not-yaml":
+        spec.write_text("a: [", encoding="utf-8")
+    elif how == "not-settings":
+        # It names the source, and is still no company spec.
+        spec.write_text(dump_yaml({"catalog": {"sources": [PUBLIC]}}), encoding="utf-8")
+    elif how == "another-release":
+        spec.write_text(dump_yaml({**aws.doc, "factory_version": "0.1.0"}), encoding="utf-8")
+    elif how == "link":
+        spec.unlink()
+        spec.symlink_to(aws.company / "aws" / "company.yaml")
+    elif how == "folder-link":
+        shutil.rmtree(aws.base / "aws")
+        (aws.base / "aws").symlink_to(aws.company / "aws")
+    else:
+        spec.write_bytes(b"\xff")
+    assert aws.doc["catalog"]["sources"] == [PUBLIC]
+    planned_nothing(aws, PUBLIC)
+
+
+def test_check_still_checks_the_specs_when_it_plans_nothing(aws, may_not_sign_in):
+    sources(aws, PUBLIC, TEAMS)
+    aws.request["region"] = "eu-west-9"
+    aws.save()
+    (aws.company / "aws" / "approvals.yaml").write_text("schema: other\n", encoding="utf-8")
+    code, out, err = aws.run("check")
+    assert (code, out, aws.events) == (1, "", [])
+    assert "aws/requests/orders.yaml: region: eu-west-9" in err
+    assert "aws/approvals.yaml: approve: is required" in err
+
+
+def test_check_needs_main(aws):
+    code = main(["pipeline", "check", "--company-folder", str(aws.company), "--published",
+                 str(aws.published), "--cloud", "aws", "--catalog", f"public={aws.catalog}"])
+    assert code == 2 and "--base" in aws.capsys.readouterr().err
 
 
 # ---- list ----

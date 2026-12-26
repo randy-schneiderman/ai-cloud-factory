@@ -49,6 +49,20 @@ jobs:
     outputs:
       boundaries: ${{ steps.list.outputs.boundaries }}
     steps:
+      - name: Check that the writer key reaches this workflow
+        # Otherwise only `boundary` would say so, once `foundation` is applied. The step is told
+        # whether each secret is there, never what it holds.
+        env:
+          HAS_WRITER_APP_ID: ${{ secrets.WRITER_APP_ID != '' }}
+          HAS_WRITER_KEY: ${{ secrets.WRITER_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_WRITER_APP_ID" != true || "$HAS_WRITER_KEY" != true ]]; then
+            echo "::error::the writer app's key does not reach this workflow. The environment" \
+              "factory-apply-<cloud> of the company repo, for this run's cloud, needs the secrets" \
+              "WRITER_APP_ID and WRITER_KEY"
+            exit 1
+          fi
       - name: Read who called from GitHub's token
         id: claims
         # As `caller` in github.py does. It says which release of which factory this is, so neither
@@ -194,6 +208,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Check that the writer key reaches this workflow
+        # Otherwise only `boundary` would say so, once `foundation` is applied. The step is told
+        # whether each secret is there, never what it holds.
+        env:
+          HAS_WRITER_APP_ID: ${{ secrets.WRITER_APP_ID != '' }}
+          HAS_WRITER_KEY: ${{ secrets.WRITER_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_WRITER_APP_ID" != true || "$HAS_WRITER_KEY" != true ]]; then
+            echo "::error::the writer app's key does not reach this workflow. The environment" \
+              "factory-apply-<cloud> of the company repo, for this run's cloud, needs the secrets" \
+              "WRITER_APP_ID and WRITER_KEY"
+            exit 1
+          fi
       - name: Read who called from GitHub's token
         id: claims
         # As `caller` in github.py does. It says which release of which factory this is, so neither

@@ -311,7 +311,9 @@ def _pipeline_commands(commands):
     added.add_argument("--cloud", required=True, choices=CLOUDS)
     added.add_argument("--into", required=True, type=Path, metavar="FOLDER",
                        help="a new folder; each clone gets the name of its source")
-    command("check", jobs.check, "check the specs and show what a merge would do")
+    added = command("check", jobs.check, "check the specs and show what a merge would do")
+    added.add_argument("--base", required=True, type=Path, metavar="PATH",
+                       help="a checkout of the company repo's main, read only for its catalogs")
     added = command("list", jobs.list_due, "list the boundaries that need a run, as JSON")
     added.add_argument("--everything", action="store_true", help="all boundaries")
     result_option(command("foundation", jobs.foundation, "apply the organization's root"))
