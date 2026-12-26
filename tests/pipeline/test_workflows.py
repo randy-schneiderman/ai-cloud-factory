@@ -19,7 +19,9 @@ from git_server import git_server  # noqa: F401 (a fixture)
 
 ROOT = Path(__file__).parents[2]
 FOLDER = ROOT / ".github" / "workflows"
-NAMES = ("factory-check", "factory-apply", "app-deploy")
+NAMES = ("factory-check", "factory-apply", "app-deploy")  # those that others call
+# With the one that the factory's own owner starts. test_tag_release.py has the rest of its rules.
+ALL = (*NAMES, "tag-release")
 ACTIONS = {
     "actions/checkout": ("3d3c42e5aac5ba805825da76410c181273ba90b1", "v7.0.1"),
     "actions/create-github-app-token": ("acaece7d8da19e4b5d04e168913c70a76932682e", "v3.5.0"),
@@ -46,8 +48,8 @@ def load(name):
     return doc
 
 
-def jobs():
-    return [(name, job_name, job) for name in NAMES for job_name, job in load(name)["jobs"].items()]
+def jobs(names=NAMES):
+    return [(name, job_name, job) for name in names for job_name, job in load(name)["jobs"].items()]
 
 
 JOBS = [pytest.param(name, job_name, id=f"{name}-{job_name}") for name, job_name in (
@@ -89,16 +91,24 @@ def workflow(request):
     return request.param
 
 
+@pytest.fixture(params=ALL)
+def any_workflow(request):
+    return request.param
+
+
 # ---- what the files say ----
+
+def test_no_workflow_is_left_unchecked():
+    assert sorted(path.name for path in FOLDER.iterdir()) == sorted(f"{name}.yml" for name in ALL)
 
 def test_the_jobs_are_these():
     assert [(name, job_name) for name, job_name, _ in jobs()] == [
         tuple(param.values) for param in JOBS]
 
 
-def test_every_action_is_pinned_to_an_allowed_commit(workflow):
-    lines = re.findall(r"^ *(?:- )?uses: *(.*)$", text_of(workflow), re.MULTILINE)
-    used = [step for name, _, job in jobs() if name == workflow for step in job["steps"]
+def test_every_action_is_pinned_to_an_allowed_commit(any_workflow):
+    lines = re.findall(r"^ *(?:- )?uses: *(.*)$", text_of(any_workflow), re.MULTILINE)
+    used = [step for name, _, job in jobs(ALL) if name == any_workflow for step in job["steps"]
             if "uses" in step]
     assert lines and len(lines) == len(used)
     for line in lines:
@@ -106,18 +116,18 @@ def test_every_action_is_pinned_to_an_allowed_commit(workflow):
         assert name in ACTIONS and line == "{}@{} # {}".format(name, *ACTIONS[name])
 
 
-def test_no_expression_inside_a_run_text(workflow):
-    for name, _, job in jobs():
-        if name == workflow:
+def test_no_expression_inside_a_run_text(any_workflow):
+    for name, _, job in jobs(ALL):
+        if name == any_workflow:
             assert "uses" not in job
             for one in job["steps"]:
                 assert ("run" in one) != ("uses" in one)
                 assert "${{" not in one.get("run", "") + one.get("uses", "") + one.get("shell", "")
 
 
-def test_inputs_and_events_reach_a_shell_only_through_env(workflow):
-    for name, _, job in jobs():
-        if name == workflow:
+def test_inputs_and_events_reach_a_shell_only_through_env(any_workflow):
+    for name, _, job in jobs(ALL):
+        if name == any_workflow:
             assert "env" not in job
             for one in job["steps"]:
                 for place, value in one.items():
