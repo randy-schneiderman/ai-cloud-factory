@@ -3,14 +3,15 @@
 The team may try to get past this. So who called, the event, the branch and the commit come from
 GitHub's signed token, the identity and the guardrails from the handoff that the factory published,
 and of the team's own files only two are read. The team decides what its app spec says, and which
-environment runs.
+environment runs. Only the newest commit of the default branch is deployed, as GitHub's API names
+it, so that running an old run again cannot take the app back.
 """
 import json
 import os
 import posixpath
 import re
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from ..render import render_app, to_tf_json
 from ..schemas import validate
 from . import common
 from .common import Job, Unfinished, guarded, request_docs, unforeseen
-from .github import Caller, as_code, caller, checkout_problems
+from .github import Caller, as_code, caller, checkout_problems, head_of
 from .plancheck import guardrail_problems
 from .records import Records, is_plain
 from .signin import signed_in
@@ -33,6 +34,8 @@ from .terraform import Terraform
 _DEPLOYS = ("push", "workflow_dispatch")
 _MOST = 200  # problems in the summary
 _NEWEST = "merge the factory's newest pull request, and ask the platform team if there is none"
+_NEWER = ("a newer commit is on the default branch, and its own run deploys it. To go back, "
+          "revert and merge.")
 _RELEASE = re.compile(r"@refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)(?::|\Z)")
 
 
@@ -122,6 +125,17 @@ def _why_not(who: Caller) -> str | None:
         return (f"{as_code(who.ref)} is not the default branch. Only {as_code(deploys)} is "
                 "deployed.")
     return None
+
+
+def _overtaken(who: Caller) -> str | None:
+    """Why a run that would deploy does not, if its commit is no longer the newest. An old run
+    that is started again still has the token of a push to the default branch."""
+    branch = who.ref.removeprefix("refs/heads/")  # the default one, or `_why_not` said no
+    head = head_of(who.repository, branch, common.OUTSIDE.api())
+    if head is None:
+        raise SpecError([f"GitHub: the default branch {as_code(branch)} of {who.repository} was "
+                         "not found"])
+    return None if head == who.commit else _NEWER
 
 
 # ---- what it works from ----
@@ -218,7 +232,8 @@ def _known(error):
 
 
 def _deploy(terraform: Terraform, title: str, root: str, text: str, published: dict,
-            why_not: str | None, hint: str | None) -> str:
+            why_not: str | None, hint: str | None,
+            overtaken: Callable[[], str | None]) -> str:
     """Plan the app, and apply that same plan if nothing speaks against it. Markdown."""
     def result(*parts):
         return "\n\n".join((title, *parts)) + "\n"
@@ -244,6 +259,15 @@ def _deploy(terraform: Terraform, title: str, root: str, text: str, published: d
                                           "be checked.", _listed(problems), shown))
     if why_not is not None:
         return result(f"**Not applied:** {why_not}", shown)
+    try:
+        newer = overtaken()  # asked again: the plan took a while
+    except Exception as error:
+        problems = _known(error)
+        raise Unfinished(problems, result(
+            "**Not applied:** GitHub could not say whether this is still the newest commit.",
+            _listed(problems), shown)) from None
+    if newer is not None:
+        return result(f"**Not applied:** while this run planned, {newer}", shown)
     try:
         terraform.apply(plan)
     except Exception as error:
@@ -276,6 +300,8 @@ def app(args) -> str:
     hint = None if trusted is not None else (
         "if the sign-in failed, the environment may trust another release of the factory than "
         f"{who.factory_tag}; {_NEWEST}")
+    if why_not is None:  # only a run that would deploy asks GitHub
+        why_not = _overtaken(who)
     with _as_team(job, published) as terraform:
         return _deploy(terraform, f"## Cloud factory: {as_code(folder)}", f"{boundary.id}/app",
-                       text, published, why_not, hint)
+                       text, published, why_not, hint, lambda: _overtaken(who))

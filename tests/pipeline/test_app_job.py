@@ -13,7 +13,7 @@ from cloud_factory.company import FACTORY_ITEMS, item_version
 from cloud_factory.documents import dump_yaml, load_yaml
 from cloud_factory.errors import SpecError
 from cloud_factory.pipeline import common
-from cloud_factory.pipeline.github import as_code
+from cloud_factory.pipeline.github import ApiError, as_code, gh_runner
 from cloud_factory.pipeline.terraform import Plan
 from conftest import CatalogRepo, _PER_CLOUD
 from stand_ins import CLOUDS, DEV, PROD, SECRET, SUBSCRIPTION, World, removal
@@ -57,10 +57,13 @@ class Team:
         self.world, self.cloud = world, world.cloud
         self.did, self.signed_in, self.changes = [], [], []
         self.broken, self.plan_extra, self.root, self.credentials = {}, {}, None, None
+        # What GitHub answers, one for each question: a commit or an error. Without one, the
+        # commit of this run.
+        self.heads, self.asked = [], []
         assert world.boundary("dev")[0] == world.boundary("prod")[0] == 0
         monkeypatch.setattr(common, "OUTSIDE", replace(
             common.OUTSIDE, terraform=lambda *given: Terraform(self, *given),
-            api=self._never, publish=self._never, az=self._never))
+            api=lambda: self._api, publish=self._never, az=self._never))
         self.folder, self.event_file = world.tmp / "team", world.tmp / "event.json"
         self.folder.mkdir()
         self.git("init", "--quiet")
@@ -82,6 +85,14 @@ class Team:
     @staticmethod
     def _never(*given):
         pytest.fail("the app's job reached something it has no business with")
+
+    def _api(self, argv, body=None):
+        assert body is None
+        self.asked.append((argv[5], argv[6], len(self.did)))
+        answer = self.heads.pop(0) if self.heads else self.claims["sha"]
+        if isinstance(answer, Exception):
+            raise answer
+        return {"object": {"sha": answer}}
 
     @property
     def claims(self):
@@ -194,6 +205,7 @@ def test_a_pull_request_only_plans(team, event):
     code, out, err = team.run()
     assert (code, err, team.did) == (0, "", [("plan", False)])
     assert f"**Not applied:** the event `{event}` only plans" in out
+    assert team.asked == []
 
 
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
@@ -202,7 +214,7 @@ def test_a_pull_request_only_plans(team, event):
 def test_another_branch_only_plans(team, event, ref):
     team.claims.update(event_name=event, ref=ref)
     code, out, _ = team.run()
-    assert (code, team.did) == (0, [("plan", False)])
+    assert (code, team.did, team.asked) == (0, [("plan", False)], [])
     assert f"**Not applied:** {as_code(ref)} is not the default branch" in out
 
 
@@ -222,6 +234,77 @@ def test_without_the_event_file_nothing_is_deployed(team, monkeypatch):
     team.refused("GITHUB_EVENT_PATH")
     monkeypatch.delenv("GITHUB_EVENT_PATH")
     team.refused("GITHUB_EVENT_PATH")
+
+
+# ---- only the newest commit ----
+
+LATER = "b" * 40
+ADDRESS = "repos/acme/orders/git/ref/heads/trunk"
+
+
+def test_the_head_is_asked_before_the_plan_and_again_before_the_apply(team):
+    assert team.run()[0] == 0
+    assert team.did == [("plan", True), ("apply",)]
+    # The last number is what Terraform had done by then.
+    assert team.asked == [("GET", ADDRESS, 0), ("GET", ADDRESS, 1)]
+
+
+def test_the_name_of_the_default_branch_is_quoted_in_the_address(team):
+    team.event["repository"]["default_branch"] = "release/a#b"
+    team.claims["ref"] = "refs/heads/release/a#b"
+    assert team.run()[0] == 0
+    assert team.asked[0][1] == "repos/acme/orders/git/ref/heads/release/a%23b"
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_an_old_commit_only_plans(team, event):
+    team.claims["event_name"] = event
+    team.heads = [LATER]
+    code, out, err = team.run()
+    assert (code, err, team.did) == (0, "", [("plan", False)])
+    assert ("**Not applied:** a newer commit is on the default branch, and its own run deploys "
+            "it. To go back, revert and merge.") in out
+    assert len(team.asked) == 1
+
+
+def test_a_commit_that_is_overtaken_while_it_plans_is_not_applied(team):
+    team.heads = [team.claims["sha"], LATER]
+    team.changes = [removal("module.files.aws_x.y")]
+    code, out, err = team.run()
+    assert (code, err, team.did) == (0, "", [("plan", True)])
+    assert "**Not applied:** while this run planned, a newer commit" in out
+    assert "To go back, revert and merge." in out
+    assert "- `module.files.aws_x.y`: `delete`" in out and "**Applied.**" not in out
+
+
+@pytest.mark.parametrize("answer, shown", [
+    (ApiError(500, "GET", ADDRESS), "failed (HTTP 500)"),
+    (ApiError(404, "GET", ADDRESS), "the default branch `trunk` of acme/orders was not found"),
+    (None, "an answer lacks object.sha")])
+def test_without_an_answer_from_github_the_run_fails_before_the_plan(team, answer, shown):
+    team.heads = [answer]
+    team.refused(shown)
+
+
+@pytest.mark.parametrize("answer, shown", [
+    (ApiError(500, "GET", ADDRESS), "failed (HTTP 500)"),
+    (ApiError(404, "GET", ADDRESS), "was not found"),
+    (ValueError(SECRET), "(ValueError at test_app_job.py:")])
+def test_without_a_second_answer_nothing_is_applied(team, answer, shown):
+    team.heads = [team.claims["sha"], answer]
+    team.changes = [removal("module.files.aws_x.y")]
+    code, out, err = team.run()
+    assert (code, team.did) == (1, [("plan", True)])
+    assert shown in err and SECRET not in err + out
+    assert "**Not applied:**" in out and "- `module.files.aws_x.y`: `delete`" in out
+
+
+def test_only_a_run_that_would_deploy_needs_a_token_for_github(team, monkeypatch):
+    monkeypatch.setattr(common, "OUTSIDE", replace(common.OUTSIDE, api=gh_runner))
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    team.refused("GH_TOKEN: is not set")
+    team.claims["event_name"] = "pull_request"
+    assert team.run()[0] == 0 and team.did == [("plan", False)]
 
 
 # ---- who may ----

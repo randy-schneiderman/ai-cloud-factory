@@ -418,7 +418,7 @@ def _differing(repo, files, commit, api):
     return differing
 
 
-def _head(repo, branch, api):
+def head_of(repo: str, branch: str, api: Run) -> str | None:
     """The last commit of a branch, or None if there is no such branch."""
     try:
         answer = _ask(api, "GET", f"repos/{repo}/git/ref/heads/{quote(branch, safe='/')}")
@@ -474,7 +474,7 @@ def open_pull_request(repo: str, branch: str, files: dict[str, str], title: str,
     if default == branch:
         raise SpecError([f"{repo}: its default branch is the factory's own branch {branch}"])
     try:
-        base = _head(repo, default, api)
+        base = head_of(repo, default, api)
     except ApiError as error:
         if error.status != 409:
             raise
@@ -487,7 +487,7 @@ def open_pull_request(repo: str, branch: str, files: dict[str, str], title: str,
         if not missing:
             return ""
         commit = _commit(repo, base, missing, title, api)
-        if _head(repo, branch, api) is None:
+        if head_of(repo, branch, api) is None:
             _ask(api, "POST", f"repos/{repo}/git/refs",
                  {"ref": f"refs/heads/{branch}", "sha": commit})
         else:  # left from one that was merged or closed
