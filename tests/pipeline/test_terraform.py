@@ -12,6 +12,7 @@ import pytest
 
 from cloud_factory.errors import SpecError
 from cloud_factory.pipeline import terraform as tf
+from cloud_factory.pipeline.signin import Environment
 from cloud_factory.pipeline.terraform import Terraform
 
 
@@ -267,3 +268,23 @@ def test_each_cloud_lock_covers_what_its_catalog_uses(cloud, provider):
     for block in blocks.values():
         # One h1 hash for each platform: linux_amd64, and darwin_arm64.
         assert len(re.findall(r'"h1:', block)) == 2
+
+
+def test_every_command_gets_a_fresh_sign_in(tmp_path):
+    """On aws GitHub's token is in a file, and lives for minutes only."""
+    token, seen = tmp_path / "token", tmp_path / "seen"
+    binary = script(tmp_path, f"""
+with open({str(seen)!r}, "a") as log:
+    log.write(args[0] + " " + open(os.environ["AWS_WEB_IDENTITY_TOKEN_FILE"]).read() + "\\n")
+if args[0] == "plan":
+    open("plan.tfplan", "w").close()
+if args[0] in ("show", "output"):
+    print("{{}}")
+""")
+    count = iter(range(1, 100))
+    env = Environment({"AWS_WEB_IDENTITY_TOKEN_FILE": str(token)},
+                      lambda: token.write_text(str(next(count))))
+    terraform = Terraform(binary, "aws", env)
+    terraform.apply(terraform.plan(root(tmp_path)))
+    assert seen.read_text().split("\n")[:-1] == ["init 1", "plan 2", "show 3", "state 4", "apply 5",
+                                                 "output 6"]

@@ -1,14 +1,22 @@
 """Signing in with GitHub's token. No test calls a cloud or GitHub."""
+import http.client
+import http.server
+import io
 import json
 import os
 import stat
+import threading
+import traceback
+import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from cloud_factory.errors import SpecError
-from cloud_factory.pipeline.signin import signed_in
+from cloud_factory.pipeline import signin
+from cloud_factory.pipeline.signin import github_token, signed_in
 
 CLOUDS = ("aws", "azure", "gcp")
 PROVIDER = "projects/123456/locations/global/workloadIdentityPools/factory/providers/github"
@@ -273,3 +281,88 @@ def test_an_identity_cannot_change_the_addresses_of_gcp(tmp_path):
         "/serviceAccounts/a%2F..%2Fb%3Fc%23d:generateAccessToken")
     query = parse_qs(urlsplit(doc["credential_source"]["url"]).query)
     assert query["audience"] == ["https://iam.googleapis.com/p&audience=x"]
+
+
+# ---- asking GitHub ----
+
+class Answers:
+    """Stands for the network: keeps the request and gives one answer."""
+
+    def __init__(self, monkeypatch, answer):
+        self.requests = []
+
+        def send(opener, request, timeout):
+            self.requests.append((request, timeout))
+            if isinstance(answer, Exception):
+                raise answer
+            return io.BytesIO(answer)
+        monkeypatch.setattr(urllib.request.OpenerDirector, "open", send)
+
+
+def test_github_is_asked_for_a_token_for_the_audience(monkeypatch):
+    answers = Answers(monkeypatch, b'{"count": 1, "value": "the.new.token"}')
+    assert github_token("api://AzureADTokenExchange") == "the.new.token"
+    (request, timeout), = answers.requests
+    assert request.full_url == f"{REQUEST_URL}&audience=api%3A%2F%2FAzureADTokenExchange"
+    assert request.get_header("Authorization") == f"Bearer {REQUEST_TOKEN}"
+    assert timeout > 0
+
+
+@pytest.mark.parametrize("answer", [
+    urllib.error.HTTPError(REQUEST_URL, 403, "s3cret-answer", {}, None),
+    urllib.error.URLError("s3cret-answer"), TimeoutError("s3cret-answer"),
+    http.client.BadStatusLine("s3cret-answer"),
+    b"s3cret-answer", b'{"other": "s3cret-answer"}', b'["s3cret-answer"]',
+    b'{"value": ["s3cret-answer"]}', b'{"value": ""}', b"\xff"])
+def test_a_failed_request_shows_neither_the_secret_nor_the_answer(monkeypatch, answer):
+    Answers(monkeypatch, answer)
+    with pytest.raises(SpecError) as error:
+        github_token("cloud-factory")
+    shown = "".join(traceback.format_exception(error.value))
+    assert "GitHub's token for cloud-factory: " in str(error.value)
+    assert "s3cret" not in str(error.value) and REQUEST_TOKEN not in shown
+    assert "s3cret-answer" not in "".join(traceback.format_exception_only(error.value))
+
+
+def test_the_secret_goes_only_to_an_https_address(monkeypatch):
+    answers = Answers(monkeypatch, b'{"value": "x"}')
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "http://token.example/?a=1")
+    with pytest.raises(SpecError, match="not an https address"):
+        github_token("x")
+    assert answers.requests == []
+
+
+def test_a_job_that_may_not_ask_is_told(monkeypatch):
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    with pytest.raises(SpecError, match="id-token: write"):
+        github_token("x")
+
+
+def test_the_secret_does_not_follow_a_redirect():
+    seen = []
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Server) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            opener = urllib.request.build_opener(signin._NoRedirect)
+            with pytest.raises(urllib.error.HTTPError):
+                opener.open(f"http://127.0.0.1:{server.server_port}/first", timeout=5)
+        finally:
+            server.shutdown()
+    assert seen == ["/first"]
+
+
+def test_the_factorys_own_project_is_given_to_terraform(tmp_path):
+    identity = {**IDENTITIES["gcp"], "project": "acme-factory"}
+    with signed_in(identity, tmp_path, Tokens()) as env:
+        assert env["GOOGLE_PROJECT"] == "acme-factory"
