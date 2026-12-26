@@ -315,3 +315,104 @@ def test_an_end_that_makes_the_requests_unusable_is_still_told(aws):
     assert aws.report("")[0] == 1
     assert list(issues(aws)) == [
         f"Guardrail still off for {DEV}: allowed_regions, exception ended on 2026-12-22"]
+
+
+# ---- boundaries whose request is gone ----
+
+LEFT = "No request for boundary {} any more"
+
+
+def drop(world, env):
+    del world.request["environments"][env]
+    world.save()
+
+
+def test_one_issue_for_each_boundary_that_no_request_asks_for(aws):
+    aws.exception("2026-12-22")
+    aws.boundary()
+    aws.broken["apply", f"{PROD}/boundary"] = "it broke"  # prod has an attempt and no success
+    aws.boundary("prod")
+    aws.broken.clear()
+    aws.new_run()
+    aws.request["app"] = "shop"
+    aws.save()
+    aws.now += timedelta(10)
+    aws.foundation()
+    code, out, err = aws.report([])
+    assert (code, err) == (0, "")  # alone it does not make the run fail
+    assert list(issues(aws)) == [LEFT.format(DEV), LEFT.format(PROD)]
+    body = issues(aws)[LEFT.format(DEV)]
+    for text in ("Nothing was removed in the cloud", "no longer runs it",
+                 "an exception that ends stays in force", "Put the request back",
+                 "Retiring a boundary is not built yet"):
+        assert text in body
+    aws.report([])
+    assert len(aws.home.issues) == 2
+
+
+def test_an_environment_taken_out_of_a_request_is_left_behind(aws):
+    run_all(aws)
+    drop(aws, "prod")
+    assert aws.report([])[0] == 0
+    assert list(issues(aws)) == [LEFT.format(PROD)]
+
+
+def test_requests_that_cannot_be_read_leave_no_boundary_behind(aws):
+    run_all(aws)
+    drop(aws, "prod")
+    (aws.company / "aws" / "requests" / "bad.yaml").write_text("app: [", encoding="utf-8")
+    assert aws.report("")[0] == 1
+    assert issues(aws) == {}
+
+
+# ---- the factory cannot run ----
+
+CANNOT = "The factory cannot run for aws"
+
+
+@pytest.mark.parametrize("break_", [
+    lambda doc: doc.update(factory_version="0.1.0"),
+    lambda doc: doc.update(secret_setting=SECRET),
+    lambda doc: doc.update(mirror={"factory_repo": "acme/other"}),
+    None], ids=["release", "invalid", "mirror", "unreadable"])
+def test_a_spec_that_cannot_be_used_opens_one_issue(aws, break_):
+    run_all(aws)
+    if break_:
+        break_(aws.doc)
+        aws.save()
+    else:
+        (aws.company / "aws" / "company.yaml").write_text(f"a: [{SECRET}", encoding="utf-8")
+    code, _, err = aws.report([DEV])
+    assert code == 1 and err
+    (title, body), = issues(aws).items()
+    assert title == CANNOT
+    for word in (SECRET, "0.1.0", "secret_setting", "acme/other"):
+        assert word not in body
+    assert "`aws/company.yaml`" in body
+    assert aws.report([DEV])[0] == 1
+    assert len(aws.home.issues) == 1
+
+
+@pytest.mark.parametrize("claim, value", [
+    ("ref", "refs/heads/other"), ("event_name", "pull_request"),
+    ("repository", "acme/orders")])
+def test_a_run_that_may_not_apply_opens_no_issue(aws, claim, value):
+    aws.doc["factory_version"] = "0.1.0"
+    aws.save()
+    aws.claims[claim] = value
+    assert aws.report([DEV])[0] == 1
+    assert aws.home.calls == [] and aws.team.calls == []
+
+
+def test_an_issue_that_cannot_be_opened_is_a_problem_too(aws):
+    aws.doc["factory_version"] = "0.1.0"
+    aws.save()
+    aws.home.refused["POST", "issues"] = 500
+    code, _, err = aws.report([DEV])
+    assert code == 1 and "factory_version: " in err and "GitHub: POST" in err
+
+
+def test_report_takes_no_catalog(aws):
+    code, _, err = aws.run("report", "--results", aws.tmp / "results", "--listed", "x",
+                           catalog=True)
+    assert code == 2 and "--catalog" in err

@@ -142,6 +142,16 @@ def _git_environment():
             if name not in ("GH_TOKEN", "GITHUB_TOKEN")
             and (not name.startswith("GIT_")
                  or name.startswith("GIT_CONFIG_") or name == "GIT_SSL_CAINFO")}
+    # Where the job's other settings would reach Terraform too, the header that may publish is
+    # given apart and added here, for this git only.
+    key, header = (os.environ.get(name) for name in ("PUBLISH_GIT_KEY", "PUBLISH_GIT_HEADER"))
+    if key and header:
+        count = int(kept.get("GIT_CONFIG_COUNT", "0"))
+        # git adds up the headers of all addresses that match, so an empty one takes away what
+        # the job has for all of GitHub.
+        for index, value in enumerate(("", header), count):
+            kept[f"GIT_CONFIG_KEY_{index}"], kept[f"GIT_CONFIG_VALUE_{index}"] = key, value
+        kept["GIT_CONFIG_COUNT"] = str(count + 2)
     return {**kept, "GIT_TERMINAL_PROMPT": "0", "GIT_LITERAL_PATHSPECS": "1"}
 
 

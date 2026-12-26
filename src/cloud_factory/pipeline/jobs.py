@@ -27,8 +27,8 @@ from .azure_role import WAIT, clear_leftover_role
 from .common import (Job, SignedIn, Unfinished, as_factory, begin, guarded, read_approvals,
                      read_requests, unforeseen)
 from .github import as_code, deliver
-from .records import is_plain
-from .report import read_result
+from .records import NO_FINGERPRINT, is_plain
+from .report import left_behind, read_result
 from .summary import plan_lines
 from .terraform import Plan, Terraform
 from .work import due, fingerprint
@@ -79,6 +79,17 @@ def _new_sources(job, base):
             if (source["name"], source["url"]) not in known]
 
 
+def _no_request(ids):
+    """What `check` says of boundaries that were built and that nothing asks for any more."""
+    if not ids:
+        return []
+    return ["### Boundaries with no request", "",
+            "The factory built or tried these, and no request asks for them. Nothing is removed "
+            "in the cloud, but the factory no longer runs them, so an exception that ends stays "
+            "in force there. Put the request back: retiring a boundary is not built yet.", "",
+            *(f"- {as_code(id_)}" for id_ in ids)]
+
+
 def _not_planned(new):
     """What `check` shows in place of the plans."""
     return "\n".join([
@@ -123,12 +134,15 @@ def check(args) -> str:
         raise SpecError(problems)
     foundation = to_tf_json(render_foundation(job.company, approved, documents))
     wanted = due(job.company, boundaries, approved, job.records, job.today, everything=False)
+    gone = _no_request(left_behind(job, {boundary.id for boundary in boundaries}))
     new = _new_sources(job, args.base)
     if new:
-        return _not_planned(new)
+        return _not_planned(new) + ("\n" + "\n".join(gone) + "\n" if gone else "")
     parts = [["## Cloud factory: what merging this would do", "",
               "What a plan would delete, replace or forget needs a second approval after the "
               "merge."]]
+    if gone:
+        parts.append(gone)
 
     def show(root, text, terraform, note=()):
         try:
@@ -374,14 +388,24 @@ def _build(job, target, at):
         places = place_ids(output_values(terraform.outputs(foundation_text), "foundation"),
                            "foundation")
         own = _Boundary(job, target, factory, approvals)
+        built_from = fingerprint(company, target, approved, today)
+
+        def changing(plan):
+            # The account may take a change that the boundary then never gets. If the change is
+            # taken back, the old record would fit again, and nothing would take it out of the
+            # account. So first the record stops fitting.
+            record = job.records.applied(target.id)
+            if record and record["fingerprint"] not in (built_from, NO_FINGERPRINT):
+                job.records.mark_changing(target.id)
+                _publish(job, target.id, "changing")
+
         account = _applied(terraform, at.root, to_tf_json(
-            render_account(company, target, places, approved, today)), approvals)
+            render_account(company, target, places, approved, today)), approvals, changing)
         text = to_tf_json(render_boundary(company, target, account, approved, today))
         at.root = f"{target.id}/boundary"
         outputs = own.apply(at.root, text, account["cloud_id"])
     handoff = dump_yaml(build_handoff(company, target, account, outputs, approved, today))
-    job.records.write_applied(target.id, fingerprint(company, target, approved, today), handoff,
-                              job.at)
+    job.records.write_applied(target.id, built_from, handoff, job.at)
     at.waiting = True
     return []
 
@@ -396,9 +420,11 @@ def _publish(job, id_, what):
 def _deliver(job, target, handoff_text):
     address = deliver(target, handoff_text, job.caller.factory_repo, job.caller.factory_tag,
                       common.OUTSIDE.api())
-    if address is not None:  # "" when the team has it already
-        job.records.mark_delivered(target.id)
-        _publish(job, target.id, "delivered")
+    if address is None:  # "" when the team has it already
+        raise SpecError(["the factory's writer app is not installed on "
+                         f"{target.team_repo} or may not change it; the next run tries again"])
+    job.records.mark_delivered(target.id)
+    _publish(job, target.id, "delivered")
 
 
 def _hand_over(job, target):

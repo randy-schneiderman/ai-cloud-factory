@@ -16,6 +16,7 @@ from cloud_factory.pipeline import common
 from cloud_factory.pipeline.github import ApiError, as_code, gh_runner
 from cloud_factory.pipeline.terraform import Plan
 from conftest import CatalogRepo, _PER_CLOUD
+import stand_ins
 from stand_ins import CLOUDS, DEV, PROD, SECRET, SUBSCRIPTION, World, removal
 
 ROOT = f"{DEV}/app"
@@ -631,3 +632,25 @@ def test_a_failed_apply_still_shows_the_plan(team, error, shown):
     assert code == 1 and shown in err and shown in out
     assert "**The apply failed**" in out and "**Applied.**" not in out
     assert "- `module.files.aws_x.y`: `delete`" in out
+
+
+def test_an_app_between_a_half_applied_change_and_its_withdrawal(team, monkeypatch):
+    """The account has a change that the boundary never got, so the old handoff stays."""
+    world = team.world
+    before = team.published().read_text(encoding="utf-8")
+    world.exception("2027-06-30")
+    world.broken["plan", f"{DEV}/boundary"] = "it broke"
+    with monkeypatch.context() as factory:  # the factory's run, with its own stand-ins
+        factory.setattr(common, "OUTSIDE", replace(
+            common.OUTSIDE, terraform=lambda *given: stand_ins.Terraform(world, *given),
+            api=lambda: world.api, publish=world.publish))
+        factory.setattr(world, "claims", {
+            **world.claims, "repository": "acme/cloud-factory-company", "repository_id": "99",
+            "ref": "refs/heads/main", "job_workflow_ref": "acme/cloud-factory/.github/workflows/"
+                                                          "factory-apply.yml@refs/tags/v0.2.0"})
+        assert world.boundary()[1]["status"] == "failed"
+    assert team.published().read_text(encoding="utf-8") == before
+    team.refused("out of date for guardrails.public_ip")  # while the change is on main
+    world.doc["exceptions"] = []
+    world.save()
+    assert team.run()[0] == 0  # what was published is what the company asks for again

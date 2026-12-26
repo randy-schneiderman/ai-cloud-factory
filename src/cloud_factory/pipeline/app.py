@@ -19,11 +19,12 @@ from ..apps import check_app
 from ..boundaries import Boundary, check_requests
 from ..documents import load_yaml
 from ..errors import SpecError
-from ..inputs import about, company_at, gather, read_catalog
+from ..inputs import about, gather, read_catalog
 from ..render import render_app, to_tf_json
 from ..schemas import validate
 from . import common
-from .common import Job, Unfinished, guarded, request_docs, unforeseen
+from .common import (NEWEST, Job, Unfinished, company_for_run, guarded, other_release,
+                     request_docs, unforeseen)
 from .github import Caller, as_code, caller, checkout_problems, head_of
 from .plancheck import guardrail_problems
 from .records import Records, is_plain
@@ -33,7 +34,6 @@ from .terraform import Terraform
 
 _DEPLOYS = ("push", "workflow_dispatch")
 _MOST = 200  # problems in the summary
-_NEWEST = "merge the factory's newest pull request, and ask the platform team if there is none"
 _NEWER = ("a newer commit is on the default branch, and its own run deploys it. To go back, "
           "revert and merge.")
 _RELEASE = re.compile(r"@refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)(?::|\Z)")
@@ -50,7 +50,7 @@ def _begin(args) -> Job:
     folder, name = Path(args.company_folder), f"{args.cloud}/company.yaml"
     if not is_plain(folder, name):
         raise SpecError([f"{name}: is not in the company repo"])
-    company = company_at(folder / name)
+    company = company_for_run(folder / name)
     problems = []
     if company["cloud"] != args.cloud:
         problems.append(f"cloud: is {company['cloud']}, but the spec is in the folder of "
@@ -178,8 +178,8 @@ def _check_trust(who: Caller, trusted: str) -> None:
                          "team to run the factory for it"])
     release = _RELEASE.search(trusted)[1]
     if release != who.factory_tag:
-        raise SpecError([f"this workflow calls the factory's release {who.factory_tag}, but the "
-                         f"environment trusts only {release}; {_NEWEST}"])
+        raise SpecError([other_release(who.factory_tag,
+                                       f"the environment trusts only {release}")])
 
 
 def _team_files(args, job: Job, boundary: Boundary) -> tuple[dict, dict]:
@@ -294,12 +294,12 @@ def app(args) -> str:
     folder = f"deploy/{job.cloud}/{boundary.env}"
     if handoff != published:
         raise SpecError([f"{folder}/handoff.yaml: is not what the factory published last; "
-                         f"{_NEWEST}"])
+                         f"{NEWEST}"])
     uses = check_app(spec, handoff, published, approved, job.company, job.today)
     text = to_tf_json(render_app(published, uses))
     hint = None if trusted is not None else (
         "if the sign-in failed, the environment may trust another release of the factory than "
-        f"{who.factory_tag}; {_NEWEST}")
+        f"{who.factory_tag}; {NEWEST}")
     if why_not is None:  # only a run that would deploy asks GitHub
         why_not = _overtaken(who)
     with _as_team(job, published) as terraform:

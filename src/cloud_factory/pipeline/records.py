@@ -20,6 +20,8 @@ _ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _FIELDS = ("fingerprint", "at", "delivered", "attempt")
+# The fingerprint of nothing, so that the boundary is due whatever the specs say.
+NO_FINGERPRINT = "0" * 64
 
 
 def _is_at(text):
@@ -94,6 +96,17 @@ class Records:
             raise SpecError([f"{self._name(path)}: is not a record of an applied boundary"])
         return record
 
+    def boundary_ids(self) -> list[str]:
+        """Every boundary that has a record: applied, or at least tried."""
+        found = set()
+        for kind, suffix in (("applied", ".json"), ("attempts", ".tf.json")):
+            name = f"{self.cloud}/{kind}"
+            if is_plain(self.folder, name, stat.S_ISDIR):
+                found |= {entry.name.removesuffix(suffix)
+                          for entry in (self.folder / name).iterdir()
+                          if entry.name.endswith(suffix)}
+        return sorted(id_ for id_ in found if _ID.fullmatch(id_))
+
     def attempt(self, boundary_id: str) -> str | None:
         """The boundary root last tried."""
         path = self._path("attempts", boundary_id, ".tf.json")
@@ -149,6 +162,14 @@ class Records:
         if record is None:
             raise SpecError([f"{self._name(path)}: there is nothing applied to deliver"])
         self._write_record(path, {**record, "delivered": True})
+
+    def mark_changing(self, boundary_id: str) -> None:
+        """Forget what the applied record was built from, and keep the rest of it."""
+        path = self._path("applied", boundary_id, ".json")
+        record = self.applied(boundary_id)
+        if record is None:
+            raise SpecError([f"{self._name(path)}: there is nothing applied to change"])
+        self._write_record(path, {**record, "fingerprint": NO_FINGERPRINT})
 
     def handoff(self, boundary_id: str) -> str:
         """The handoff's text."""

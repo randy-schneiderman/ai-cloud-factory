@@ -494,7 +494,9 @@ class World:
                 assert codes[id_] == 0, err
         file = self.tmp / "listed.json"
         file.write_text(listed, encoding="utf-8")
-        code, summary, err = self.cli("report", *self.job().options, "--results", results,
+        # Without the catalogs, which this job does not clone.
+        options = self.job().options[:-2]
+        code, summary, err = self.cli("report", *options, "--results", results,
                                       "--listed", file)
         assert code == (1 if None in codes.values() else 0), err
         statuses = {path.parent.name.removeprefix("result-"):
@@ -768,7 +770,8 @@ def new_releases_after_a_run_that_died(world):
     world.die_at = f"{DEV}/boundary"
     _, statuses, _ = world.apply("push")
     assert statuses == {"foundation": "applied", PROD: "applied"}
-    assert world.record(DEV) == {**old, "attempt": None}
+    # The account got the new release, so the record fits nothing until the boundary has too.
+    assert world.record(DEV) == {**old, "fingerprint": "0" * 64, "attempt": None}
     assert "@refs/tags/v0.3.0:" in world.published()[f"{cloud}/attempts/{DEV}.tf.json"]
     assert len(world.team.pulls) == team_pulls + 1  # prod's new workflow only
 
@@ -801,7 +804,8 @@ def new_releases_after_a_run_that_died(world):
     # The team's workflow still calls the first release, whose first command refuses the company.
     assert world.team_release() == "v0.2.0"
     code, _, err = world.app()
-    assert code == 1 and "factory_version: is 0.4.0 but the factory running is 0.2.0" in err
+    assert code == 1 and ("this workflow calls the factory's release v0.2.0, but the company uses "
+                          "another; merge the factory's newest pull request") in err
     world.team.merge(f"cloud-factory/{cloud}-dev")
     assert world.team_release() == "v0.4.0"
     world.deploy()

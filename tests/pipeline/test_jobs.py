@@ -149,13 +149,125 @@ def test_without_the_published_attempt_nothing_is_applied(aws):
     assert aws.did("apply") == [("apply", ACCOUNT)]
 
 
-def test_an_undelivered_handoff_is_no_failure_and_stays_due(aws):
+def test_a_handoff_without_the_writer_app_is_a_problem_and_stays_due(aws):
     aws.team.refused["PUT", "customization/sub"] = 403
     code, result, err = aws.boundary()
-    assert (code, result["status"], result["problems"]) == (0, "applied", [])
-    assert "is not delivered" in err
-    assert aws.records.applied(DEV)["delivered"] is False
+    assert (code, result["status"]) == (1, "applied")
+    assert result["problems"] == [
+        "applied, but its handoff is not delivered: the factory's writer app is not installed on "
+        "acme/orders or may not change it; the next run tries again"]
+    assert result["problems"][0] in err
+    assert aws.records.applied(DEV)["delivered"] is False and not aws.records.unfinished(DEV)
     assert DEV in aws.run("list")[1]
+    code, out, _ = aws.report([DEV])
+    assert "applied, but its handoff is not delivered: " in out
+    # The other boundary is not held up.
+    assert aws.boundary("prod")[1]["status"] == "applied"
+
+
+# ---- a change that is taken back half way ----
+
+CHANGING = "0" * 64
+
+
+def listed(world):
+    return [entry["id"] for entry in json.loads(world.run("list")[1])]
+
+
+def half_applied(world, how):
+    """A boundary that was applied, and then a change of which only the account got through."""
+    assert world.boundary()[0] == world.boundary("prod")[0] == 0
+    before = world.records.applied(DEV)
+    assert listed(world) == []
+    world.new_run()
+    world.now += timedelta(1)
+    world.exception("2027-06-30")
+    if how == "fails":
+        world.broken["plan", BOUNDARY] = "it broke"
+    else:
+        world.changes[BOUNDARY] = [removal("module.boundary.x")]
+    world.boundary()
+    assert world.did("apply") == [("apply", ACCOUNT)]
+    world.doc["exceptions"] = []
+    world.save()
+    return before
+
+
+@pytest.mark.parametrize("how", ["fails", "stops"])
+def test_a_change_taken_back_after_the_account_is_still_due(aws, how):
+    before = half_applied(aws, how)
+    # Its time too, which the report reads. Only the fingerprint fits nothing any more.
+    assert aws.records.applied(DEV) == {**before, "fingerprint": CHANGING}
+    assert listed(aws) == [DEV]
+    # The account's mark is out before it changes anything.
+    assert aws.did("publish")[0] == ("publish", f"{DEV}: changing")
+    assert aws.events.index(("publish", f"{DEV}: changing")) < aws.events.index(
+        ("apply", ACCOUNT))
+    aws.broken.clear()
+    aws.changes.clear()
+    aws.new_run()
+    assert aws.boundary()[1]["status"] == "applied"
+    assert aws.records.applied(DEV)["fingerprint"] == before["fingerprint"]
+    assert listed(aws) == []
+
+
+def test_the_mark_is_published_once(aws):
+    half_applied(aws, "fails")
+    aws.exception("2027-06-30")
+    aws.new_run()
+    aws.boundary()
+    assert aws.did("publish") == []
+
+
+def test_without_the_published_mark_the_account_is_not_applied(aws):
+    aws.boundary()
+    aws.new_run()
+    aws.exception("2027-06-30")
+    aws.broken["publish", f"{DEV}: changing"] = "git push: failed"
+    code, result, _ = aws.boundary()
+    assert (code, result["root"], result["problems"]) == (1, ACCOUNT, ["git push: failed"])
+    assert aws.did("apply") == []
+
+
+def test_an_account_that_stops_marks_nothing(aws):
+    aws.boundary()
+    before = aws.files()
+    aws.new_run()
+    aws.exception("2027-06-30")
+    aws.changes[ACCOUNT] = [removal("module.account.a")]
+    assert aws.boundary()[1]["status"] == "stopped"
+    assert aws.files() == before and aws.did("publish") == []
+
+
+def test_the_mark_starts_no_wait_on_azure(azure):
+    azure.boundary()
+    azure.new_run()
+    azure.exception("2027-06-30")
+    azure.broken["plan", BOUNDARY] = "it broke"
+    azure.boundary()
+    assert azure.records.applied(DEV)["fingerprint"] == CHANGING
+    assert not azure.records.unfinished(DEV)
+    azure.broken.clear()
+    azure.new_run()
+    assert azure.boundary()[0] == 0
+    assert azure.did("wait") == []
+
+
+# ---- boundaries whose request is gone ----
+
+def test_check_names_the_boundaries_that_no_request_asks_for(aws):
+    aws.boundary()
+    aws.broken["apply", f"{PROD}/boundary"] = "it broke"  # prod was only tried
+    aws.boundary("prod")
+    aws.broken.clear()
+    code, out, _ = aws.run("check")
+    assert code == 0 and "no request" not in out
+    aws.request["app"] = "shop"
+    aws.save()
+    code, out, err = aws.run("check")
+    assert (code, err) == (0, "")
+    section = out.split("### Boundaries with no request")[1].split("###")[0]
+    assert f"`{DEV}`" in section and f"`{PROD}`" in section and "acme-shop" not in section
 
 
 def test_a_failed_delivery_is_told_and_leaves_the_boundary_applied(aws):
@@ -669,6 +781,12 @@ def test_an_expired_exception_is_enforced_without_a_push(aws):
 
 # ---- who may run what ----
 
+def did_nothing(world, command):
+    """But the report, which says at GitHub that the factory cannot run."""
+    return all(command == "report" and event[0] == "github" and event[2].endswith("/issues")
+               for event in world.events)
+
+
 @pytest.mark.parametrize("command", EVERY)
 def test_a_wrong_mirror_version_or_repo_is_refused(aws, command):
     aws.claims.update(repository="mallory/cloud-factory-company")
@@ -683,7 +801,7 @@ def test_a_wrong_mirror_version_or_repo_is_refused(aws, command):
         repository="mallory/cloud-factory-company",
         job_workflow_ref="mallory/cloud-factory/.github/workflows/f.yml@refs/tags/v0.2.0")
     assert "mirror.factory_repo: is acme/cloud-factory" in run(aws, command)[2]
-    assert aws.events == []
+    assert did_nothing(aws, command)
 
 
 @pytest.mark.parametrize("command", EVERY)
@@ -693,7 +811,7 @@ def test_a_spec_for_another_release_is_refused(aws, command):
     aws.claims["job_workflow_ref"] = "acme/cloud-factory/.github/workflows/f.yml@refs/tags/v0.1.0"
     code, _, err = run(aws, command)
     assert code == 1 and "factory_version: is 0.1.0 but the factory running is 0.2.0" in err
-    assert aws.events == []
+    assert did_nothing(aws, command)
 
 
 @pytest.mark.parametrize("command", ["foundation", "boundary", "handover", "report"])

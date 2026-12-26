@@ -1,11 +1,15 @@
+import base64
+import json
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from cloud_factory.cli import main
 from cloud_factory.documents import dump_yaml
+from cloud_factory.pipeline import common
 from conftest import CatalogRepo, sample
 from git_server import git_server  # noqa: F401 (a fixture)
 
@@ -199,3 +203,40 @@ def test_a_link_among_the_clones_is_refused(tmp_path, capsys):
     with pytest.raises(SystemExit):
         _parsed("--catalogs", str(tmp_path))
     assert "public" in capsys.readouterr().err
+
+
+# ---- a workflow of another release ----
+
+def release_of(place, monkeypatch, repository):
+    """The company is on a release that this run is not, and GitHub says who called."""
+    place.doc["factory_version"] = "0.3.0"
+    place.sources(public=f"{place.server.url}acme/catalog.git")
+    claims = {"repository": repository, "repository_id": "1", "repository_owner_id": "2",
+              "ref": "refs/heads/main", "event_name": "push",
+              "job_workflow_ref": "acme/cloud-factory/.github/workflows/app-deploy.yml"
+                                  "@refs/tags/v0.2.0", "job_workflow_sha": "a" * 40}
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    monkeypatch.setattr(common, "OUTSIDE",
+                        replace(common.OUTSIDE, token=lambda audience: f"e30.{body}.c2ln"))
+
+
+def test_a_team_is_told_to_merge_the_newest_pull_request(place, monkeypatch):
+    release_of(place, monkeypatch, "acme/orders")
+    assert place.run() == (1, "", (
+        "this workflow calls the factory's release v0.2.0, but the company uses another; merge "
+        "the factory's newest pull request, and ask the platform team if there is none\n"))
+    assert not place.into.exists()
+
+
+def test_the_platform_team_is_told_the_releases(place, monkeypatch):
+    release_of(place, monkeypatch, "acme/cloud-factory-company")
+    code, _, err = place.run()
+    assert code == 1
+    assert "factory_version: is 0.3.0 but the factory running is 0.2.0" in err
+    assert "newest pull request" not in err
+
+
+def test_without_a_token_the_releases_are_told(place):
+    place.doc["factory_version"] = "0.3.0"
+    place.sources(public=f"{place.server.url}acme/catalog.git")
+    assert "factory_version: is 0.3.0 but the factory running is 0.2.0" in place.run()[2]

@@ -10,8 +10,7 @@ import subprocess
 from pathlib import Path
 
 from ..errors import SpecError
-from ..inputs import company_at
-from .common import guarded
+from .common import company_for_run, guarded
 from .records import is_plain
 
 _TIMEOUT = 300  # seconds for one source
@@ -54,7 +53,7 @@ def catalogs(args) -> str:
     name = f"{args.cloud}/company.yaml"
     if not is_plain(args.company_folder, name):
         raise SpecError([f"{name}: is not in the company repo"])
-    sources = company_at(args.company_folder / name)["catalog"]["sources"]
+    sources = company_for_run(args.company_folder / name)["catalog"]["sources"]
     problems = []
     for index, source in enumerate(sources):
         if not _NAME.fullmatch(source["name"]):
