@@ -1,0 +1,187 @@
+# Called by the company repo on a pull request. Checks the specs and shows what a merge would do.
+#
+# Nobody has approved what it reads. The commands are the factory's own at its release, and from the
+# company repo only data is read. But that data names the catalogs, and Terraform loads their
+# modules for the plan. So the identity may only read, and no key that may write is here.
+#
+# Not proven live. Every job starts with the same steps. They are repeated, because an action would
+# have to be named by its repository, which is another one for each company.
+name: factory-check
+
+on:
+  workflow_call:
+    inputs:
+      cloud:
+        description: aws, azure or gcp
+        type: string
+        required: true
+    secrets:
+      reader_app_id:
+        description: The ID of the factory's reader app
+        required: true
+      reader_key:
+        description: Its private key
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: factory-check-${{ inputs.cloud }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    environment: factory-plan-${{ inputs.cloud }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Read who called from GitHub's token
+        id: claims
+        # As `caller` in github.py does. It says which release of which factory this is, so neither
+        # the factory nor the company repo is taken from an input.
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          : "${ACTIONS_ID_TOKEN_REQUEST_URL:?the job needs the permission id-token: write}"
+          : "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?the job needs the permission id-token: write}"
+          # On standard input, so that no process list shows the secret. No redirect is followed.
+          answer="$(printf 'url = "%s&audience=%s"\nheader = "Authorization: Bearer %s"\n' \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" cloud-factory "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" |
+            curl --silent --show-error --fail --proto '=https' --max-time 30 --retry 3 --config -)"
+          claim() {
+            printf '%s' "$answer" | jq --raw-output --arg name "$1" '.value | split(".")[1]
+              | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .[$name] | strings' \
+              2>/dev/null || true  # what is missing or no text is refused below
+          }
+          name='[A-Za-z0-9_.-]+'
+          form="^($name)/($name)/\.github/workflows/$name@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+\$"
+          if [[ ! "$(claim job_workflow_ref)" =~ $form ]]; then
+            echo "::error::GitHub's token: the claim job_workflow_ref is missing or badly formed;" \
+              "call the workflow by a release tag such as v1.2.0"
+            exit 1
+          fi
+          owner="${BASH_REMATCH[1]}"
+          repo="${BASH_REMATCH[2]}"
+          if [[ "$owner" =~ ^\.\.?$ || "$repo" =~ ^\.\.?$ ]]; then
+            echo "::error::GitHub's token: the claim job_workflow_ref names no repository"
+            exit 1
+          fi
+          commit="$(claim job_workflow_sha)"
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::GitHub's token: the claim job_workflow_sha is missing or badly formed"
+            exit 1
+          fi
+          {
+            echo "owner=$owner"
+            echo "factory_repo=$owner/$repo"
+            echo "factory_commit=$commit"
+            echo "company_name=$repo-company"
+            echo "company_repo=$owner/$repo-company"
+          } >> "$GITHUB_OUTPUT"
+      - name: Make the reader's token
+        id: reader
+        # For every repository that the app is installed on: the catalogs' names are not known yet.
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.reader_app_id }}
+          private-key: ${{ secrets.reader_key }}
+          owner: ${{ steps.claims.outputs.owner }}
+          permission-contents: read
+      - name: Check out the factory
+        # At the commit of this very file.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.claims.outputs.factory_repo }}
+          ref: ${{ steps.claims.outputs.factory_commit }}
+          token: ${{ steps.reader.outputs.token }}
+          path: factory
+          persist-credentials: false
+      - name: Check out the company repo
+        # The caller's own, at the merge commit of the pull request.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: company
+          persist-credentials: false
+      - name: Check out what the factory published
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/factory-published
+          path: published
+          persist-credentials: false
+      - name: Install Python packages and Terraform
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet --disable-pip-version-check --no-input \
+            --require-hashes --only-binary :all: --no-deps -r factory/.github/requirements.txt
+          # Shared, since every root would otherwise get its own copy of the providers.
+          mkdir "$RUNNER_TEMP/plugins" "$RUNNER_TEMP/terraform"
+          cd "$RUNNER_TEMP/terraform"
+          curl --silent --show-error --fail --proto '=https' --max-time 300 --retry 3 \
+            --output terraform_1.17.3_linux_amd64.zip \
+            https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip
+          sha256sum --check --strict "$GITHUB_WORKSPACE/factory/.github/terraform.sha256"
+          unzip -q terraform_1.17.3_linux_amd64.zip terraform
+      - name: Clone the catalogs
+        env:
+          CLOUD: ${{ inputs.cloud }}
+          READER_TOKEN: ${{ steps.reader.outputs.token }}
+          PYTHONPATH: ${{ github.workspace }}/factory/src
+        run: |
+          set -euo pipefail
+          # Git gets the token from the environment, for GitHub only. It is in no file or argument.
+          basic="$(printf 'x-access-token:%s' "$READER_TOKEN" | base64 --wrap=0)"
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          # A message can quote a spec, so the runner takes nothing for a command until it reads
+          # this name again. All goes to one stream, or some of it could arrive after that.
+          stop="$(cat /proc/sys/kernel/random/uuid)"
+          echo "::stop-commands::$stop"
+          status=0
+          "$RUNNER_TEMP/python/bin/python" -P -m cloud_factory.cli \
+            pipeline catalogs --company-folder company --cloud="$CLOUD" \
+            --into catalogs \
+            2>&1 || status=$?
+          printf '\n::%s::\n' "$stop"
+          exit "$status"
+      - name: Check and plan
+        env:
+          CLOUD: ${{ inputs.cloud }}
+          READER_TOKEN: ${{ steps.reader.outputs.token }}
+          PYTHONPATH: ${{ github.workspace }}/factory/src
+          TERRAFORM: ${{ runner.temp }}/terraform/terraform
+          TF_PLUGIN_CACHE_DIR: ${{ runner.temp }}/plugins
+          FACTORY_DEPLOY_AS: ${{ vars.FACTORY_DEPLOY_AS }}
+          FACTORY_TENANT_ID: ${{ vars.FACTORY_TENANT_ID }}
+          FACTORY_SUBSCRIPTION_ID: ${{ vars.FACTORY_SUBSCRIPTION_ID }}
+          FACTORY_PROVIDER: ${{ vars.FACTORY_PROVIDER }}
+          FACTORY_PROJECT: ${{ vars.FACTORY_PROJECT }}
+        run: |
+          set -euo pipefail
+          # Git gets the token from the environment, for GitHub only. It is in no file or argument.
+          basic="$(printf 'x-access-token:%s' "$READER_TOKEN" | base64 --wrap=0)"
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          # A message can quote a spec, so the runner takes nothing for a command until it reads
+          # this name again. All goes to one stream, or some of it could arrive after that.
+          stop="$(cat /proc/sys/kernel/random/uuid)"
+          echo "::stop-commands::$stop"
+          status=0
+          "$RUNNER_TEMP/python/bin/python" -P -m cloud_factory.cli \
+            pipeline check --company-folder company --published published --cloud="$CLOUD" \
+            --catalogs catalogs \
+            2>&1 >"$RUNNER_TEMP/summary.md" || status=$?
+          printf '\n::%s::\n' "$stop"
+          # Also when it failed. GitHub takes no more than 1 MiB.
+          head --bytes=1000000 "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
