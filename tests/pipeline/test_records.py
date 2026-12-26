@@ -43,6 +43,57 @@ def test_what_is_written_is_read_back(records):
     assert records.applied(ID)["at"] == AT
 
 
+def test_an_attempt_is_unfinished_until_a_success(records):
+    assert not records.unfinished(ID)
+    records.write_attempt(ID, ROOT)
+    assert records.unfinished(ID)
+    records.write_applied(ID, PRINT, "h\n", AT)
+    assert not records.unfinished(ID)
+
+
+def test_a_new_attempt_leaves_the_rest_of_the_record(records):
+    apply(records)
+    records.mark_delivered(ID)
+    before = records.applied(ID)
+    records.write_attempt(ID, ROOT)
+    assert records.applied(ID) == {**before, "attempt": None}
+    assert records.unfinished(ID)
+
+
+def test_delivering_does_not_finish_an_attempt(records):
+    apply(records)
+    records.write_attempt(ID, ROOT)
+    records.mark_delivered(ID)
+    assert records.applied(ID)["attempt"] is None
+    assert records.unfinished(ID)
+
+
+def test_a_crash_between_the_two_writes_leaves_it_unfinished(records, monkeypatch):
+    apply(records)
+    replace = os.replace
+    done = []
+
+    def die(old, new):
+        # The first write gets through and the next one does not.
+        if done:
+            raise OSError(28, "No space left on device")
+        done.append(new)
+        replace(old, new)
+
+    monkeypatch.setattr(os, "replace", die)
+    with pytest.raises(SpecError):
+        records.write_attempt(ID, "another root")
+    monkeypatch.setattr(os, "replace", replace)
+    assert records.attempt(ID) == ROOT
+    assert records.unfinished(ID)
+
+
+def test_an_attempt_file_that_is_not_the_one_finished_is_unfinished(records):
+    apply(records)
+    (records.folder / "aws" / "attempts" / f"{ID}.tf.json").write_text("{}")
+    assert records.unfinished(ID)
+
+
 def test_the_attempt_hash_is_that_of_the_file(records):
     records.write_attempt(ID, ROOT)
     (records.folder / "aws" / "attempts" / f"{ID}.tf.json").write_bytes(b"{}\r\n")
@@ -91,6 +142,8 @@ def test_a_cloud_that_is_not_one_is_refused(tmp_path):
     f"aws/applied/{ID}.json", f"aws/attempts/{ID}.tf.json", f"aws/handoffs/{ID}.yaml"])
 def test_a_link_anywhere_on_the_way_is_refused(records, tmp_path, linked):
     apply(records)
+    # Marked unfinished already, so that trying again changes nothing.
+    records.write_attempt(ID, ROOT)
     target = records.folder / linked
     elsewhere = tmp_path / "elsewhere"
     target.rename(elsewhere)
@@ -152,6 +205,7 @@ GOOD = {"fingerprint": PRINT, "at": AT, "delivered": False, "attempt": PRINT}
     json.dumps({**GOOD, "delivered": 0}).encode(),
     json.dumps({**GOOD, "fingerprint": None}).encode(),
     json.dumps({**GOOD, "attempt": "x"}).encode(),
+    json.dumps({**GOOD, "at": None}).encode(),
     json.dumps({**GOOD, "at": "yesterday"}).encode(),
     b"[" * 100000,
 ])
@@ -196,3 +250,14 @@ def test_without_its_handoff_nothing_counts_as_applied(records, monkeypatch):
     with pytest.raises(SpecError):
         records.write_applied(ID, PRINT, "h\n", AT)
     assert records.applied(ID) is None
+
+
+def test_an_attempt_that_cannot_be_written_leaves_the_record(records, tmp_path):
+    apply(records)
+    path = records.folder / "aws" / "attempts" / f"{ID}.tf.json"
+    path.unlink()
+    path.symlink_to(tmp_path / "gone")
+    before = records.applied(ID)
+    with pytest.raises(SpecError, match="link"):
+        records.write_attempt(ID, ROOT)
+    assert records.applied(ID) == before

@@ -98,14 +98,29 @@ def test_the_day_after_an_exception_expires_the_boundary_is_due(company, boundar
 def test_a_boundary_that_failed_is_due_again(applied, records, ids):
     records.write_attempt("acme-orders-prod", "another root")
     assert ids() == ["acme-orders-prod"]
-    # Going back to what was applied leaves nothing to redo.
+    # Going back to the root that was applied does not say what the cloud holds now.
     records.write_attempt("acme-orders-prod", "root")
+    assert ids() == ["acme-orders-prod"]
+
+
+def test_the_same_root_tried_again_and_not_finished_is_due(company, boundaries, approved,
+                                                          applied, records, ids):
+    boundary = boundaries[1]
+    # A nightly run writes the root it applied before, and its apply may die halfway.
+    records.write_attempt(boundary.id, "root")
+    assert records.unfinished(boundary.id)
+    assert ids() == [boundary.id]
+    records.write_applied(boundary.id, fingerprint(company, boundary, approved, TODAY),
+                          "handoff\n", AT)
+    records.mark_delivered(boundary.id)
+    assert not records.unfinished(boundary.id)
     assert ids() == []
 
 
 def test_a_first_try_that_failed_is_due(records, boundaries, apply, ids):
     apply(boundaries[0])
     records.write_attempt("acme-orders-prod", "root")
+    assert records.unfinished("acme-orders-prod")
     assert ids() == ["acme-orders-prod"]
 
 

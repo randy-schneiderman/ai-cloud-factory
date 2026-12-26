@@ -30,18 +30,12 @@ def fingerprint(company: dict, boundary: Boundary, approved: dict, today: date) 
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _failed(records, boundary_id, applied):
-    """Whether a root was tried after the last success and did not succeed."""
-    root = records.attempt(boundary_id)
-    return (root is not None
-            and hashlib.sha256(root.encode("utf-8")).hexdigest() != applied["attempt"])
-
-
 def due(company: dict, boundaries: list[Boundary], approved: dict, records: Records,
         today: date, *, everything: bool) -> list[Boundary]:
     """The boundaries to run, the longest unapplied first, at most LIMIT.
 
-    One is due if it is new or changed, failed last time or its handoff was not delivered.
+    One is due if it is new or changed, an attempt is unfinished or its handoff was not
+    delivered.
     With `everything`, all are.
     """
     found = []
@@ -49,7 +43,7 @@ def due(company: dict, boundaries: list[Boundary], approved: dict, records: Reco
         applied = records.applied(boundary.id)
         if (everything or applied is None or not applied["delivered"]
                 or applied["fingerprint"] != fingerprint(company, boundary, approved, today)
-                or _failed(records, boundary.id, applied)):
+                or records.unfinished(boundary.id)):
             # Never applied sorts before every time.
             found.append(("" if applied is None else applied["at"], boundary.id, boundary))
     found.sort(key=lambda entry: entry[:2])

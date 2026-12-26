@@ -37,7 +37,8 @@ def _is_hash(text):
 
 def _fits(record):
     return (isinstance(record, dict) and sorted(record) == sorted(_FIELDS)
-            and _is_hash(record["fingerprint"]) and _is_hash(record["attempt"])
+            and _is_hash(record["fingerprint"])
+            and (record["attempt"] is None or _is_hash(record["attempt"]))
             and _is_at(record["at"]) and isinstance(record["delivered"], bool))
 
 
@@ -51,7 +52,10 @@ class Records:
         self.cloud = cloud
 
     def applied(self, boundary_id: str) -> dict | None:
-        """The last success: fingerprint, at, delivered and the hash of its attempt."""
+        """The last success: fingerprint, at, delivered and the hash of its attempt.
+
+        The hash is None once a later attempt has started.
+        """
         path = self._path("applied", boundary_id, ".json")
         data = self._read(path)
         if data is None:
@@ -76,7 +80,25 @@ class Records:
             raise SpecError([f"{self._name(path)}: is not a UTF-8 text file"]) from error
 
     def write_attempt(self, boundary_id: str, root_text: str) -> None:
-        self._write(self._path("attempts", boundary_id, ".tf.json"), root_text)
+        """Keep the root about to be applied, and mark the boundary unfinished."""
+        path = self._path("attempts", boundary_id, ".tf.json")
+        self._check(path)  # before the record is touched
+        record = self.applied(boundary_id)
+        # The same root may be tried again and die halfway, so its hash alone would not tell.
+        # The mark comes first: a crash in between leaves the boundary unfinished.
+        if record is not None:
+            self._write_record(self._path("applied", boundary_id, ".json"),
+                               {**record, "attempt": None})
+        self._write(path, root_text)
+
+    def unfinished(self, boundary_id: str) -> bool:
+        """Whether there is an attempt that no success finished."""
+        root = self.attempt(boundary_id)
+        if root is None:
+            return False
+        record = self.applied(boundary_id)
+        return (record is None
+                or record["attempt"] != hashlib.sha256(root.encode("utf-8")).hexdigest())
 
     def write_applied(self, boundary_id: str, fingerprint: str, handoff_text: str,
                       at: str) -> None:
