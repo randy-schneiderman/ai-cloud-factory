@@ -7,10 +7,13 @@ Not proven live: no cloud has accepted such a sign-in yet. The real providers an
 were run with these settings against a local stand-in for GitHub and for AWS's sign-in, and sent
 what is expected. What the clouds make of it is known from their documentation only.
 """
+import http.client
 import json
 import os
 import shutil
 import tempfile
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -31,6 +34,8 @@ _KEPT = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL",
 _KEPT_PREFIX = "GIT_CONFIG_"  # may hold the token that reads the catalog
 _FIELDS = {"aws": ("deploy_as",), "azure": ("deploy_as", "tenant_id", "subscription_id"),
            "gcp": ("deploy_as", "provider")}
+_TIMEOUT = 30  # seconds
+_MOST_ANSWER = 100_000  # bytes; a token is a few thousand
 
 
 class Environment(dict):
@@ -89,6 +94,36 @@ def _token_request():
     return {name: os.environ[name] for name in _REQUEST}
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Going on elsewhere would take the secret along."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+def github_token(audience: str) -> str:
+    """GitHub's token for this job and `audience`. No error holds the token, the answer or the
+    secret that was shown for it."""
+    url, secret = _token_request().values()
+    failed = f"GitHub's token for {audience}"
+    if not url.startswith("https://"):
+        raise SpecError([f"{failed}: {_REQUEST[0]} is not an https address"])
+    request = urllib.request.Request(f"{url}&audience={quote(audience, safe='')}",
+                                     headers={"Authorization": f"Bearer {secret}"})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=_TIMEOUT) as answer:
+            found = json.loads(answer.read(_MOST_ANSWER))["value"]
+    except urllib.error.HTTPError as error:
+        raise SpecError([f"{failed}: GitHub refused it (HTTP {error.code})"]) from None
+    except (OSError, http.client.HTTPException):
+        raise SpecError([f"{failed}: GitHub cannot be reached"]) from None
+    except (ValueError, KeyError, TypeError, RecursionError):
+        found = None
+    if not (isinstance(found, str) and found):
+        raise SpecError([f"{failed}: GitHub's answer holds none"])
+    return found
+
+
 def _aws(identity, folder, token):
     path = folder / "token"
 
@@ -134,7 +169,10 @@ def _gcp(identity, folder, token):
             "url": f"{url}&audience={quote(f'https:{provider}', safe='')}",
             "headers": {"Authorization": f"Bearer {secret}"},
             "format": {"type": "json", "subject_token_field_name": "value"}}}))
-    return {"GOOGLE_APPLICATION_CREDENTIALS": str(path)}, None
+    variables = {"GOOGLE_APPLICATION_CREDENTIALS": str(path)}
+    if "project" in identity:  # the factory's own, for roots that name none
+        variables["GOOGLE_PROJECT"] = identity["project"]
+    return variables, None
 
 
 _CLOUDS = {"aws": _aws, "azure": _azure, "gcp": _gcp}
@@ -144,7 +182,8 @@ _CLOUDS = {"aws": _aws, "azure": _azure, "gcp": _gcp}
 def signed_in(identity: dict, folder: Path, token: Token) -> Iterator[Environment]:
     """The environment in which Terraform is signed in as `identity`.
 
-    `identity` is the handoff's, plus `cloud` and, on azure, `subscription_id`. Its files are in
+    `identity` is the handoff's, plus `cloud` and, on azure, `subscription_id`. The factory's own
+    has a `project` on gcp. Its files are in
     a new folder inside `folder`, which is removed at the end, also after an error.
     """
     problems = _identity_problems(identity)

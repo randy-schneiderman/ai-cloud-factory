@@ -83,6 +83,8 @@ class Terraform:
     def __init__(self, binary: str, cloud: str, env: dict[str, str]):
         self._binary = binary
         self._cloud = cloud
+        # An `Environment` renews what it signs in with. Its own variables stay the same.
+        self._refresh = getattr(env, "refresh", lambda: None)
         self._env = {**{name: os.environ[name] for name in INHERITED if name in os.environ},
                      **env}
         self._planned = {}  # plan file: its SHA-256 when it was made
@@ -139,6 +141,8 @@ class Terraform:
         """Run one Terraform command in `folder` and give what it printed."""
         step = f"terraform {' '.join(command[:2 if command[0] == 'state' else 1])}"
         errors = folder / _ERROR_FILE
+        # Before each, since `init` alone can take longer than one of GitHub's tokens lives.
+        self._refresh()
         try:
             with errors.open("wb") as stderr:
                 done = subprocess.run([self._binary, *command], cwd=folder, env=self._env,

@@ -8,8 +8,9 @@ import os
 import re
 import stat
 import tempfile
+from collections.abc import Callable
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ..errors import SpecError
 from ..schemas import CLOUDS
@@ -40,6 +41,31 @@ def _fits(record):
             and _is_hash(record["fingerprint"])
             and (record["attempt"] is None or _is_hash(record["attempt"]))
             and _is_at(record["at"]) and isinstance(record["delivered"], bool))
+
+
+def is_plain(folder: Path, name: str, kind: Callable[[int], bool] = stat.S_ISREG) -> bool:
+    """Whether the checkout `folder` holds the file `name`, or with S_ISDIR the folder.
+
+    Refuses a link, or anything else of the wrong kind, from the checkout down to it. A link could
+    make a run read or overwrite any file.
+    """
+    parts = PurePosixPath(name).parts
+    steps = [Path(folder, *parts[:count]) for count in range(len(parts) + 1)]
+    for step in steps:
+        try:
+            mode = os.lstat(step).st_mode
+        except FileNotFoundError:
+            return False
+        except OSError as error:
+            raise SpecError([f"{name}: cannot be read ({error.strerror})"]) from error
+        wanted = kind if step is steps[-1] else stat.S_ISDIR
+        if not wanted(mode):
+            found = ("a link" if stat.S_ISLNK(mode)
+                     else "not a file" if wanted is stat.S_ISREG else "not a folder")
+            where = ("the checkout" if step is steps[0]
+                     else step.relative_to(folder).as_posix())
+            raise SpecError([f"{name}: {where} is {found}"])
+    return True
 
 
 class Records:
@@ -141,26 +167,8 @@ class Records:
         return path.relative_to(self.folder).as_posix()
 
     def _check(self, path):
-        """Refuse a link, or anything else of the wrong kind, from the checkout down to `path`.
-
-        Returns whether `path` is there. A link could make a run read or overwrite any file.
-        """
-        steps = [*reversed(path.parents[:3]), path]
-        for step in steps:
-            try:
-                mode = os.lstat(step).st_mode
-            except FileNotFoundError:
-                return False
-            except OSError as error:
-                raise SpecError([f"{self._name(path)}: cannot be read "
-                                 f"({error.strerror})"]) from error
-            wanted = stat.S_ISREG if step is path else stat.S_ISDIR
-            if not wanted(mode):
-                found = ("a link" if stat.S_ISLNK(mode)
-                         else "not a file" if step is path else "not a folder")
-                where = "the checkout" if step == self.folder else self._name(step)
-                raise SpecError([f"{self._name(path)}: {where} is {found}"])
-        return True
+        """Whether `path` is there. A link in it is refused."""
+        return is_plain(self.folder, self._name(path))
 
     def _read(self, path):
         if not self._check(path):

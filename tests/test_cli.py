@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cloud_factory import cli
+from cloud_factory import cli, inputs
 from cloud_factory.boundaries import check_requests
 from cloud_factory.cli import main
 from cloud_factory.company import effective_company, item_version
@@ -258,7 +258,7 @@ def test_control_characters_are_made_visible(fail, tmp_path, company_doc):
 def test_an_unexpected_error_is_one_line(fail, tmp_path, monkeypatch):
     def broken(overrides):
         raise KeyError("x\ny")
-    monkeypatch.setattr(cli, "effective_company", broken)
+    monkeypatch.setattr(inputs, "effective_company", broken)
     lines = fail("company", write(tmp_path / "company.yaml", "a: 1\n"))
     assert len(lines) == 1 and "KeyError" in lines[0]
 
