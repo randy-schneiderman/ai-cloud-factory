@@ -1,6 +1,6 @@
 # Defaults and a company's differences combined.
 schema: company/v1
-factory_version: 0.1.0
+factory_version: 0.2.0
 company: acme
 cloud: aws
 starting_point: new

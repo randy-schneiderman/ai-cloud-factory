@@ -184,8 +184,8 @@ nothing back in the cloud.
 - **People get read-only access.** `account` grants it, to the groups in `access`. No person gets
   write access.
 - **An account is protected from being destroyed.** `account` sets `prevent_destroy` on the
-  subscription, account or project it creates, and `foundation` on every place. So **0.1.0 cannot
-  rename or remove a place**: Terraform refuses the run.
+  subscription, account or project it creates, and `foundation` on every place. So **a place
+  cannot be renamed or removed yet**: Terraform refuses the run.
 - **What holds data is protected.** An item sets `prevent_destroy` or the cloud's own deletion
   protection on databases, storage, machines and clusters. On azure, `account` also refuses their
   deletion by policy. A bucket on aws or gcp has neither: the cloud keeps it only while it holds
@@ -257,7 +257,7 @@ is four: `org.parent_id` already uses at least one. The company spec is rejected
 | Input | Type | Meaning | Null | Example |
 |---|---|---|---|---|
 | `boundary` | object of strings | `id`, `app`, `env`, `region`, `place`, `cloud_id` (from `account`) | no | `{id = "acme-orders-dev", ..., cloud_id = "111122223333"}` |
-| `deploy_subject` | string | the one token subject the deploy identity trusts. See [Deploy identity](#deploy-identity) | no | `"repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.1.0"` |
+| `deploy_subject` | string | the one token subject the deploy identity trusts. See [Deploy identity](#deploy-identity) | no | `"repo:acme@1234567/orders@7654321:environment:dev:job_workflow_ref:acme/cloud-factory/.github/workflows/app-deploy.yml@refs/tags/v0.2.0:runner_environment:github-hosted"` |
 | `guardrails` | object | as in `account` | no | `{public_ip = "denied", ...}` |
 | `log_destination` | string | as in `account`. Used on aws and azure: gcp declares it and ignores it | yes: when `audit_logs` is `local` | `"arn:aws:s3:::acme-audit-logs"` |
 | `tags` | map(string) | as in `account` | no | `{app = "orders", ...}` |
@@ -347,9 +347,16 @@ No stored keys. The identity accepts a GitHub OIDC token only when all of these 
 - The numeric IDs in the subject stop someone who re-creates a deleted repository's name from
   getting its access.
 - GitHub sends this `sub` only if the team repository uses the immutable subject format and a
-  customised subject with `include_claim_keys` of `repo`, `context`, `job_workflow_ref`. The
-  pipeline setup does that. Without it sign-in fails.
-- **This format comes from GitHub's documentation and is not yet proven live.**
+  customised subject with `include_claim_keys` of `repo`, `context`, `job_workflow_ref`,
+  `runner_environment`. The pipeline setup does that. Without it sign-in fails.
+- `runner_environment:github-hosted` at the end keeps out runners of the team's own. On its own
+  machine a team could skip every check of the workflow and still sign in.
+- On azure and gcp `boundary` checks the whole form. From `0.1.1` on it refuses a subject without
+  this ending; `0.1.0` refuses one with it, so the factory and the item are upgraded together. On
+  aws it takes any subject without wildcards.
+- **This format comes from GitHub's documentation and is not yet proven live.** The documentation
+  lists the claim `runner_environment`, but does not say that a subject may hold it. If GitHub
+  refuses it, sign-in fails; nothing opens.
 
 ### What it may do
 
@@ -586,7 +593,7 @@ Until then such a guardrail is not enforced.**
 | `public_ip` | no public addresses | SCP denying public addresses, Elastic IPs, internet gateways and other public entry points; VPC Block Public Access by `boundary` | Azure Policy denying public IP addresses | org policies `compute.vmExternalIpAccess`, `sql.restrictPublicIp`, `compute.restrictLoadBalancerCreationForTypes`, `compute.restrictProtocolForwardingCreationForTypes`, `run.allowedIngress` |
 | `public_storage` | no storage readable without sign-in | S3 Block Public Access organization policy; no public snapshots or images, by `boundary` | Azure Policy denying public blob access. Still `pipeline`: a static website can be switched on where Azure Policy does not see it | org policy `storage.publicAccessPrevention` |
 | `identity_keys` | no long-lived identity keys | SCP denying users, access keys, console passwords, service-specific credentials and signing certificates | Azure Policy denying storage shared key access | org policies `iam.disableServiceAccountKeyCreation`, `iam.disableServiceAccountKeyUpload`, `storage.restrictAuthTypes` (HMAC keys) |
-| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes, file systems and databases | always on for what is stored. A VM host's cache of a disk is not, in 0.1.0 | always on |
+| `encryption_at_rest` | stored data is encrypted | SCP denying unencrypted volumes, file systems and databases | always on for what is stored. A VM host's cache of a disk is not yet | always on |
 | `audit_logs` | `central`: audit logs go to `log_destination` | CloudTrail trail made by `boundary`, protected by an SCP from `account` | diagnostic setting on the subscription's activity log, by `boundary`, which the deploy identity cannot change | project log sink by `account`; grant its writer on the destination |
 | `required_tags` | resources carry these tags | `pipeline` | `pipeline`. Azure Policy requires them on resource groups only | `pipeline` |
 
@@ -684,7 +691,9 @@ Each gets `context` and its own settings, as variables of the same names. Declar
 - `<name>`: lower-case letters, digits and hyphens, starting with a letter, not ending in a hyphen.
 - A name is in one tier folder only.
 
-The defaults approve these at version `0.1.0` from the source `public`, for each cloud:
+The defaults approve these at version `0.1.0` from the source `public`, for each cloud, but
+`azure/boundary` at `0.1.1` and `gcp/boundary` at `0.1.1`. An item's version is its own, not the
+factory's:
 
 | Folder | Items |
 |---|---|
