@@ -15,9 +15,9 @@ import yaml
 from cloud_factory.boundaries import expand_request
 from cloud_factory.errors import SpecError
 from cloud_factory.pipeline import github
-from cloud_factory.pipeline.github import (ApiError, Caller, as_code, caller, company_repo,
-                                           deliver, gh_runner, open_issue, open_pull_request,
-                                           publish)
+from cloud_factory.pipeline.github import (ApiError, Caller, as_code, caller, checkout_problems,
+                                           company_repo, deliver, gh_runner, open_issue,
+                                           open_pull_request, publish)
 from cloud_factory.pipeline.records import Records
 from cloud_factory.render import DEPLOY_CLAIMS
 
@@ -64,6 +64,11 @@ def test_a_job_without_an_environment_has_none():
     assert caller(token(claims)).environment is None
 
 
+def test_the_commit_is_none_when_the_token_does_not_name_it():
+    assert caller(token(CLAIMS)).commit is None
+    assert caller(token({**CLAIMS, "sha": "b" * 40})).commit == "b" * 40
+
+
 @pytest.mark.parametrize("ref", [
     "refs/heads/main", "refs/heads/v0.2.0", SHA, "refs/tags/latest", "refs/tags/v0.2",
     "refs/tags/v0.2.0-rc1", "refs/tags/v0.2.0\n", "refs/tags/v٠.2.0"])
@@ -80,7 +85,8 @@ def test_a_factory_ref_that_is_no_release_tag_is_refused(ref):
     ("ref", "main"), ("ref", "refs/heads/a\nb"), ("event_name", "push\n"),
     ("environment", ""), ("environment", 1), ("environment", "a\nb"),
     ("job_workflow_ref", f"acme/x/app-deploy.yml@refs/tags/{TAG}"),
-    ("job_workflow_sha", SHA[:12]), ("job_workflow_sha", "main")])
+    ("job_workflow_sha", SHA[:12]), ("job_workflow_sha", "main"),
+    ("sha", SHA[:12]), ("sha", "main"), ("sha", 1)])
 def test_a_missing_or_badly_formed_claim_is_refused(name, bad):
     claims = {**CLAIMS, name: bad}
     if bad is None:
@@ -124,6 +130,15 @@ def git(monkeypatch):
              "user.email=test@example.com", *args],
             check=True, capture_output=True, text=True).stdout.strip()
     return run
+
+
+def test_only_the_top_of_a_checkout_counts_as_one(git, tmp_path):
+    git(tmp_path, "init", "--quiet")
+    (tmp_path / "inside").mkdir()
+    git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "one")
+    head = git(tmp_path, "rev-parse", "HEAD")
+    assert checkout_problems(tmp_path, head, ["a"]) == []
+    assert "not a checkout" in checkout_problems(tmp_path / "inside", head, ["a"])[0]
 
 
 @pytest.fixture
