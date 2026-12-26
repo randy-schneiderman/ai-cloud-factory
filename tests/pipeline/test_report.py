@@ -140,6 +140,14 @@ def test_a_job_that_died_counts_as_failed(aws):
     assert f"- `{PROD}`: no result" in out and f"{DEV}: its job" not in err
 
 
+def test_a_job_that_died_between_its_two_steps_counts_as_failed(aws):
+    aws.foundation()
+    aws.apply_boundary()
+    code, out, err = aws.report([DEV])
+    assert code == 1 and f"{BOUNDARY}: applied, but not handed over yet" in err
+    assert f"- `{BOUNDARY}`: failed" in out
+
+
 @pytest.mark.parametrize("listed", ["", "{}", '[{"id": "../x"}]', "[1]"])
 def test_without_a_list_nothing_is_taken_for_done(aws, listed):
     aws.foundation()

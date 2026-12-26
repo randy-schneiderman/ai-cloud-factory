@@ -150,6 +150,17 @@ class Records:
             raise SpecError([f"{self._name(path)}: there is nothing applied to deliver"])
         self._write_record(path, {**record, "delivered": True})
 
+    def handoff(self, boundary_id: str) -> str:
+        """The handoff's text."""
+        path = self.handoff_path(boundary_id)
+        data = self._read(path)
+        if data is None:
+            raise SpecError([f"{self._name(path)}: is not there"])
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise SpecError([f"{self._name(path)}: is not a UTF-8 text file"]) from error
+
     def handoff_path(self, boundary_id: str) -> Path:
         path = self._path("handoffs", boundary_id, ".yaml")
         self._check(path)

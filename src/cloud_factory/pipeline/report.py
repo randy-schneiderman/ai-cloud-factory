@@ -49,7 +49,8 @@ def _listed(path) -> list[str]:
     return ids
 
 
-def _result(folder, name) -> dict:
+def read_result(folder, name) -> dict:
+    """The result.json that a job left, checked."""
     result = _json(folder, name)
     fits = (isinstance(result, dict) and result.keys() == _FIELDS
             and isinstance(result["root"], str)
@@ -72,7 +73,7 @@ def _results(folder) -> tuple[dict[str, dict], list[str]]:
         return found, problems  # no job left one
     for file in sorted(folder.rglob("result.json")):
         try:
-            result = _result(folder, file.relative_to(folder).as_posix())
+            result = read_result(folder, file.relative_to(folder).as_posix())
             name = result["root"].partition("/")[0]
             if name in found:
                 raise SpecError([f"{name}: has two results"])

@@ -288,11 +288,14 @@ def _pipeline_commands(commands):
     added = command("list", jobs.list_due, "list the boundaries that need a run, as JSON")
     added.add_argument("--everything", action="store_true", help="all boundaries")
     result_option(command("foundation", jobs.foundation, "apply the organization's root"))
-    added = command("boundary", jobs.boundary, "apply one boundary and deliver its handoff")
-    added.add_argument("--request", required=True, metavar="PATH",
-                       help="as `pipeline list` gives it, such as aws/requests/orders.yaml")
-    added.add_argument("--env", required=True, help="the request's environment")
-    result_option(added)
+    for name, run, summary in (
+            ("boundary", jobs.boundary, "apply one boundary"),
+            ("handover", jobs.handover, "publish and deliver what `boundary` has applied")):
+        added = command(name, run, summary)
+        added.add_argument("--request", required=True, metavar="PATH",
+                           help="as `pipeline list` gives it, such as aws/requests/orders.yaml")
+        added.add_argument("--env", required=True, help="the request's environment")
+        result_option(added)
     added = command("report", report, "propose approvals, open issues and sum up the run")
     added.add_argument("--results", required=True, type=Path, metavar="FOLDER",
                        help="the result.json of every job, each in a folder of its own")
