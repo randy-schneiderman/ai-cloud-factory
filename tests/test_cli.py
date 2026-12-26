@@ -11,7 +11,7 @@ import pytest
 from cloud_factory import cli
 from cloud_factory.boundaries import check_requests
 from cloud_factory.cli import main
-from cloud_factory.company import effective_company
+from cloud_factory.company import effective_company, item_version
 from cloud_factory.documents import dump_yaml, load_yaml, parse_yaml
 from cloud_factory.interview import company_from_answers, summary
 from cloud_factory.schemas import validate
@@ -79,7 +79,7 @@ def release_catalog(repo, cloud):
     for folder, names in ITEMS.items():
         for name in names:
             own = name not in ("foundation", "account", "boundary")
-            repo.release(f"{cloud}/{folder}/{name}", "0.1.0",
+            repo.release(f"{cloud}/{folder}/{name}", item_version(cloud, name),
                          **({"settings": settings} if own else {}))
 
 

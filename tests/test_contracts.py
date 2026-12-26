@@ -12,6 +12,7 @@ from cloud_factory.company import load_defaults
 from cloud_factory.documents import parse_yaml
 from cloud_factory.errors import SpecError
 from cloud_factory.handoff import build_handoff
+from cloud_factory.render import DEPLOY_CLAIMS
 from cloud_factory.schemas import validate
 
 from conftest import _PER_CLOUD, TODAY
@@ -222,6 +223,27 @@ def test_required_cells_are_what_the_handoff_requires(cloud, returned):
             with pytest.raises(SpecError):
                 returned(cloud, *without)
     # A field not marked required can be left out: the first build above shows it.
+
+
+def test_documented_subject_is_the_rendered_one(boundary_root):
+    [row] = [row for row in rows("`boundary`") if row[0] == "`deploy_subject`"]
+    example = json.loads(row[-1].strip("`"))
+    assert example == boundary_root("aws")["module"]["boundary"]["deploy_subject"]
+
+
+def test_documented_claims_are_the_ones_in_the_subject():
+    [claims] = re.findall(r"`include_claim_keys` of\s+(`[^.]*`)", section("Trust"))
+    assert re.findall(r"`([^`]+)`", claims) == list(DEPLOY_CLAIMS)
+
+
+def test_documented_item_versions_are_the_defaults():
+    text = section("Folders and tags")
+    [usual] = re.findall(r"at version `([^`]+)`", text)
+    newer = dict(re.findall(r"`([a-z]+/[a-z-]+)` at `([^`]+)`", text))
+    for cloud in CLOUDS:
+        for item, entry in load_defaults(cloud)["catalog"]["approved"].items():
+            assert entry["version"] == newer.pop(item, usual), item
+    assert not newer
 
 
 def guardrail_schemas():

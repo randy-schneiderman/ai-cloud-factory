@@ -35,7 +35,16 @@ _SOURCE_URL = re.compile(
     rf"|git@{_HOST}:{_FOLDER}(/{_FOLDER})+")
 # AWS nests at most five OU levels. Every cloud gets the same limit, so a tree can be reused.
 _MAX_DEPTH = 5
+# Items are released apart from the factory, so each has a version of its own. It must be a tag of
+# the public catalog.
+_ITEM_VERSION = "0.1.0"
+_NEWER_ITEMS = {"azure/boundary": "0.1.1", "gcp/boundary": "0.1.1"}
 _LABEL_ADVICE = "use only lower-case letters, digits, hyphens and underscores, at most 63"
+
+
+def item_version(cloud: str, name: str) -> str:
+    """The version the defaults approve of the public catalog's item `<cloud>/<name>`."""
+    return _NEWER_ITEMS.get(f"{cloud}/{name}", _ITEM_VERSION)
 
 
 def load_defaults(cloud: str) -> dict:
@@ -45,7 +54,7 @@ def load_defaults(cloud: str) -> dict:
     file = resources.files(__package__).joinpath("data", "defaults.yaml")
     defaults = parse_yaml(file.read_text(encoding="utf-8"))
     defaults["catalog"] = {"approved": {
-        f"{cloud}/{name}": {"source": "public", "version": __version__}
+        f"{cloud}/{name}": {"source": "public", "version": item_version(cloud, name)}
         for name in FACTORY_ITEMS + _EXAMPLE_ITEMS}}
     return defaults
 

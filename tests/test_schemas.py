@@ -112,7 +112,7 @@ def test_existing_org_needs_parent(effective_doc):
 
 
 def test_partial_maps_allowed_only_in_the_companys_file():
-    doc = {"schema": "company/v1", "factory_version": "0.1.0", "company": "acme", "cloud": "gcp",
+    doc = {"schema": "company/v1", "factory_version": "0.2.0", "company": "acme", "cloud": "gcp",
            "guardrails": {"public_ip": "allowed"},
            "catalog": {"approved": {"gcp/vm-backup": False, "gcp/api-postgres": {"version": "1.0.0"}}}}
     validate(doc, "company")

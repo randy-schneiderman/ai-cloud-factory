@@ -285,6 +285,12 @@ def render_kind(make_company, make_request):
 
 
 @pytest.fixture
+def boundary_root(render_kind):
+    """The `boundary` root for acme-orders-dev on `cloud`."""
+    return lambda cloud: render_kind(cloud, "boundary")
+
+
+@pytest.fixture
 def render_cloud(make_company, make_request):
     """The app root of one API in acme-orders-dev on `cloud`."""
     def render(cloud: str) -> dict:

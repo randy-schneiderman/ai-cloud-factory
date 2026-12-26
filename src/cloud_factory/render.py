@@ -22,6 +22,9 @@ _REQUIRED_VERSION = ">= 1.11.0"  # S3 native state locking
 _STATE_FILE = "terraform.tfstate"
 # The one workflow a team's deploy identity trusts, in the company's copy of the factory.
 _DEPLOY_WORKFLOW = ".github/workflows/app-deploy.yml"
+# What the subject of a team's token is made of, in this order. The setup of a team's repository
+# asks GitHub for exactly these.
+DEPLOY_CLAIMS = ("repo", "context", "job_workflow_ref", "runner_environment")
 # What modules are told about the organization. The rest of `org` is for the factory.
 _ORG = ("root_id", "billing_id", "parent_id")
 _BACKENDS = {"aws": "s3", "azure": "azurerm", "gcp": "gcs"}
@@ -169,13 +172,17 @@ def _log_destination(company, guardrails):
 
 def _deploy_subject(company, boundary):
     """The `sub` of the GitHub token that may deploy to the boundary, in GitHub's immutable
-    format with a customized subject of repo, context and job_workflow_ref."""
+    format and made of DEPLOY_CLAIMS.
+
+    `runner_environment` keeps out a machine of the team's own, which could skip every check of
+    the workflow."""
     owner, _, name = boundary.team_repo.partition("/")
     ids = boundary.team_repo_ids
     workflow = (f"{company['mirror']['factory_repo']}/{_DEPLOY_WORKFLOW}"
                 f"@refs/tags/v{company['factory_version']}")
     return (f"repo:{owner}@{ids['owner']}/{name}@{ids['repository']}"
-            f":environment:{boundary.env}:job_workflow_ref:{workflow}")
+            f":environment:{boundary.env}:job_workflow_ref:{workflow}"
+            ":runner_environment:github-hosted")
 
 
 def render_foundation(company: dict, approved: dict[str, CatalogItem],

@@ -47,7 +47,7 @@ def problems(questions, given, existing=None):
 def test_sample_answers_give_a_valid_company(name, questions, answers):
     spec = company_from_answers(questions, answers(name))
     effective_company(spec)
-    assert (spec["schema"], spec["factory_version"]) == ("company/v1", "0.1.0")
+    assert (spec["schema"], spec["factory_version"]) == ("company/v1", "0.2.0")
 
 
 @pytest.mark.parametrize("name", SAMPLES)
