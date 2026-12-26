@@ -49,8 +49,8 @@ The factory writes a root `main.tf.json` holding only `terraform`, `provider`, `
 - azure: the account root sets `features.subscription.prevent_cancellation_on_destroy`, so that
   destroying a subscription in Terraform does not cancel it.
 - azure: the boundary root switches on the services that `boundary` and the approved items use
-  (`resource_providers_to_register`). The provider does it in a plan too, so the planning identity
-  needs `*/register/action` as well. Nothing is registered in the account root, which has no
+  (`resource_providers_to_register`). The provider does it in a plan too, so whoever plans this
+  root needs `*/register/action`. Nothing is registered in the account root, which has no
   subscription yet, nor in an app root. Not yet proven live.
 - aws and gcp apply the tags through `default_tags` and `default_labels`. azurerm has no such
   setting: azure modules set `tags` on each resource explicitly, and `location` from the
@@ -71,6 +71,33 @@ text. Modules do not return it.
 
 So the outputs of one boundary cannot be used for another by mistake.
 
+## The pipelines
+
+Three workflows in the factory repo run the commands. [The setup guide](pipelines.md) says how to
+turn them on. None of this has run at GitHub or against a cloud.
+
+| Workflow | Called from | Does |
+|---|---|---|
+| `factory-check.yml` | company repo, on a pull request | checks the specs and requests, and shows the plans of `foundation` and `account` |
+| `factory-apply.yml` | company repo, on a push to main, every night and by hand | applies what changed, publishes handoffs, opens pull requests and issues |
+| `app-deploy.yml` | team repo | checks the app and plans it; applies only the newest commit of the default branch |
+
+The company repo is `<factory mirror>-company`, in the same organization:
+
+| Branch | Holds |
+|---|---|
+| `main` | `.github/workflows/factory.yml`, `<cloud>/company.yaml`, `<cloud>/requests/*.yaml`, `<cloud>/approvals.yaml` |
+| `factory-published` | published handoffs, `<cloud>/handoffs/<boundary id>.yaml`, and the records `<cloud>/applied/` and `<cloud>/attempts/`. Only the factory's writer app may push to it |
+
+Limits:
+
+- One run takes at most 250 boundaries.
+- GitHub.com only.
+- Every team can read the company repo: the company spec, the requests and the catalog. None may
+  hold a secret.
+- Only GitHub's own runners may sign in, so an app that must reach a private address cannot be
+  deployed.
+
 ## First-time setup
 
 The company does this by hand, for both starting points, before the first run.
@@ -80,6 +107,8 @@ The company does this by hand, for both starting points, before the first run.
 - The factory's state bucket.
 - The storage behind `audit_log_destination`, when audit logs are central. On aws its bucket
   policy lets CloudTrail write from the organization's accounts.
+- The branch `factory-published`, the GitHub apps, the environments and the rulesets, as in
+  [the setup guide](pipelines.md).
 - aws: a company SCP that limits regions, above the factory's places, must exempt the role
   `FactoryAdmin`. `boundary` sets regional defaults in every region that is on by default.
 - aws: enable, on the organization root, the policy types that `account` and `foundation` attach:
@@ -109,10 +138,10 @@ proven live.
 It has the largest blast radius in the design.
 
 - Two separate identities, one for planning and one for applying. What each needs is
-  [below](#what-the-identity-needs).
-- The planning identity is read-only, with two exceptions. **On aws a plan of `boundary` signs in as
-  `FactoryAdmin`, the administrator of that account.** So ask for approval before that plan runs, and never run
-  it for a change that nobody has read. On azure it needs `*/register/action`.
+  [below](#what-the-identity-needs); [the setup guide](pipelines.md#5-the-two-cloud-identities) says
+  how to make them and which token subject each trusts.
+- The planning identity only reads, on every cloud. It plans no `boundary` root: that is planned
+  after the merge, since on aws it signs in as `FactoryAdmin`, the administrator of the account.
 - Applying works only from the protected main branch of the company repo, after platform
   approval.
 - Rights are limited to the factory's branch where the cloud allows it. aws creates accounts at
@@ -163,8 +192,10 @@ two roots applied, when:
 - an exception for it is added, changed or removed, or passes its expiry date
 - `iam.trusted` changes for its team
 
-**No scheduled run does this yet; it comes with the pipelines, in a later release.** Until someone does it, an expired
-exception stays in force in the cloud.
+The pipelines do this. A merge runs the boundaries it changed, and the nightly run takes every
+boundary, so an expired exception is put back by the first run after its last day. Until that run
+succeeds, it stays in force in the cloud. See
+[When an exception ends](pipelines.md#when-an-exception-ends).
 
 `app` compares the published handoff with the current company spec, by today's date in UTC. If a
 guardrail or permission differs, in either direction, it refuses every app of that boundary until
@@ -172,7 +203,8 @@ the platform team publishes the handoff again. That stops new changes by the tea
 nothing back in the cloud.
 
 - **Publish a handoff only after both applies succeeded.** Terraform keeps the last good outputs after
-  a failed apply, so they can claim what is not there. The pipelines of a later release must check this.
+  a failed apply, so they can claim what is not there. The pipelines publish only after both applies
+  of the same run succeeded.
 - On azure a change of `deploy_subject`, as each release of the deploy workflow brings, takes the
   deploy identity's role away while it runs. Deploys fail until the `boundary` apply has succeeded.
   The job that applies it needs 30 minutes or more. It applies a new `deploy_subject` only after the
@@ -250,7 +282,7 @@ is four: `org.parent_id` already uses at least one. The company spec is rejected
 |---|---|---|---|
 | `cloud_id` | string, not empty | subscription ID, account ID or project ID | `"111122223333"` |
 | `admin_role` | string or `null` | aws: full ARN of the role the factory assumes to fill the account. azure and gcp: `null` | `"arn:aws:iam::111122223333:role/FactoryAdmin"` |
-| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only the pipeline's check does, [which does not exist yet](#guardrails)). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline`. After an exception ends, the old answer stays until the root is applied again | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
+| `enforced_by` | object | **every** guardrail, each `"cloud"` (the provider blocks a violation) or `"pipeline"` (only [the pipeline's check](#guardrails) does). Say `cloud` only where the provider really does; for a value that restricts nothing, say `pipeline`. After an exception ends, the old answer stays until the root is applied again | `{public_ip = "cloud", required_tags = "pipeline", ...}` |
 
 ### `boundary`
 
@@ -576,8 +608,10 @@ part that is set inside: on aws VPC Block Public Access, encryption of new volum
 snapshots or images, and the trail; on azure the audit logs. `account` and
 `boundary` get plain values. A solution or blueprint gets each as `{value, enforced_by}`.
 
-**The pipeline check for guardrails marked `pipeline` does not exist yet; it comes with the pipelines, in a later release.
-Until then such a guardrail is not enforced.**
+A guardrail marked `pipeline` is checked by the app's job, on the plan of the team's app, before it
+applies. It checks `required_tags` on every cloud and `public_storage` on azure. For any other with a
+value that restricts something, it refuses the app. It does not check everything: see
+[What the pipeline does not check](pipelines.md#what-the-pipeline-does-not-check).
 
 | Guardrail | Value | Default |
 |---|---|---|
@@ -682,8 +716,8 @@ Each gets `context` and its own settings, as variables of the same names. Declar
   `factory-permissions-boundary`, or the creation is refused.
 - `kubernetes-service` stops at the cloud side: the cluster, the workload identity and its binding
   to the namespace and service account named by the settings `namespace` and `service_account`.
-  Objects inside the cluster are the app's job. The pipeline has no way in: a runner on the company
-  network does that, with an identity named in `deployers`.
+  Objects inside the cluster are the app's job. The factory's pipeline has no way in: a runner of the
+  team's own, on the company network, does that, with an identity named in `deployers`.
 
 ## `item.yaml`
 

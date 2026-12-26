@@ -6,8 +6,11 @@ from datetime import timedelta
 
 import pytest
 
+from cloud_factory import company
+from cloud_factory.cli import main
+from cloud_factory.company import load_defaults
 from cloud_factory.documents import dump_yaml, load_yaml
-from cloud_factory.pipeline import common
+from cloud_factory.pipeline import common, jobs
 from stand_ins import (CLOUDS, DEV, IDENTITY, PROD, SECRET, SUBSCRIPTION, aws, azure, catalogs,
                        removal, role_assignment, world)
 
@@ -404,6 +407,231 @@ def test_check_tells_every_problem_of_the_files(aws):
     assert "catalog.sources[0].url: must start with https://" in err
     assert "aws/requests/orders.yaml: region: eu-west-9" in err
     assert "aws/approvals.yaml: approve: is required" in err
+
+
+# ---- check: only the catalogs that main names are planned ----
+
+def source(name, repo):
+    return {"name": name, "url": f"https://github.com/acme/{repo}.git"}
+
+
+PUBLIC, TEAMS = source("public", "catalog"), source("teams", "teams-catalog")
+
+
+def sources(world, *found, main=None):
+    """The pull request names `found`, and main names `main`, or the public catalog alone."""
+    world.doc["catalog"]["sources"] = list(main or [PUBLIC])
+    world.save()
+    world.merge()
+    world.doc["catalog"]["sources"] = list(found)
+    world.save()
+
+
+@pytest.fixture
+def may_not_sign_in(monkeypatch):
+    def refuse(*_):
+        raise AssertionError("signed in")
+    monkeypatch.setattr(common, "signed_in", refuse)
+    for name in IDENTITY:
+        monkeypatch.delenv(name)
+
+
+def planned_nothing(world, *new):
+    code, out, err = world.run("check")
+    assert (code, err) == (0, "")
+    assert world.events == [] and world.terraforms == []
+    assert "Nothing was planned" in out and "The plan comes after the merge" in out
+    listed = [line for line in out.splitlines() if line.startswith("- ")]
+    assert listed == [f"- `{one['name']}`: `{one['url']}`" for one in new]
+    assert "to make" not in out
+
+
+@pytest.mark.parametrize("found, main", [
+    ([PUBLIC], [PUBLIC]),
+    ([PUBLIC, TEAMS], [TEAMS, PUBLIC]),
+    ([PUBLIC], [PUBLIC, TEAMS])])  # one taken away
+def test_check_plans_when_main_names_every_catalog(aws, found, main):
+    sources(aws, *found, main=main)
+    code, out, err = aws.run("check")
+    assert (code, err) == (0, "") and "Nothing was planned" not in out
+    assert ("plan", "foundation", False) in aws.events
+    assert ("plan", ACCOUNT, False) in aws.events
+
+
+@pytest.mark.parametrize("found, main, new", [
+    ([PUBLIC, TEAMS], [PUBLIC], [TEAMS]),
+    ([PUBLIC, source("again", "catalog")], [PUBLIC], [source("again", "catalog")]),
+    ([source("public", "evil")], [PUBLIC], [source("public", "evil")]),
+    ([source("public", "Catalog")], [PUBLIC], [source("public", "Catalog")]),
+    ([{"name": "public", "url": PUBLIC["url"].removesuffix(".git")}], [PUBLIC],
+     [{"name": "public", "url": PUBLIC["url"].removesuffix(".git")}]),
+    ([source("public", "teams-catalog"), source("teams", "catalog")], [PUBLIC, TEAMS],
+     [source("public", "teams-catalog"), source("teams", "catalog")])],
+    ids=["new", "new-name", "changed-address", "case", "no-suffix", "swapped-names"])
+def test_check_plans_nothing_with_a_catalog_main_does_not_name(aws, may_not_sign_in, found, main,
+                                                               new):
+    sources(aws, *found, main=main)
+    planned_nothing(aws, *new)
+
+
+@pytest.mark.parametrize("how", ["no-folder", "no-cloud", "no-file", "another-cloud",
+                                 "not-yaml", "link", "folder-link", "not-text"])
+def test_check_plans_nothing_without_settings_on_main(aws, may_not_sign_in, how):
+    spec = aws.base / "aws" / "company.yaml"
+    if how == "no-folder":
+        shutil.rmtree(aws.base)
+    elif how == "no-cloud":
+        shutil.rmtree(aws.base / "aws")
+    elif how == "no-file":
+        spec.unlink()
+    elif how == "another-cloud":
+        (aws.base / "aws").rename(aws.base / "gcp")
+    elif how == "not-yaml":
+        spec.write_text("a: [", encoding="utf-8")
+    elif how == "link":
+        spec.unlink()
+        spec.symlink_to(aws.company / "aws" / "company.yaml")
+    elif how == "folder-link":
+        shutil.rmtree(aws.base / "aws")
+        (aws.base / "aws").symlink_to(aws.company / "aws")
+    else:
+        spec.write_bytes(b"\xff")
+    assert aws.doc["catalog"]["sources"] == [PUBLIC]
+    planned_nothing(aws, PUBLIC)
+
+
+GOOD = "{name: public, url: 'https://github.com/acme/catalog.git'}"
+
+
+@pytest.mark.parametrize("text", [
+    "a: 1", "catalog: 1", "catalog: []", "catalog: {}", "catalog: {sources: public}",
+    f"catalog: {{sources: {GOOD}}}", f"sources: [{GOOD}]", "catalog: {sources: [public]}",
+    f"catalog: {{sources: [{GOOD}, public]}}", f"catalog: {{sources: [{GOOD}, {{name: a}}]}}",
+    f"catalog: {{sources: [{GOOD}, {{url: a}}]}}",
+    f"catalog: {{sources: [{GOOD}, {{name: 1, url: a}}]}}",
+    f"catalog: {{sources: [{GOOD}, {{name: a, url: [a]}}]}}",
+    f"catalog: {{sources: [{GOOD}]}}\ncatalog: {{sources: [{GOOD}]}}",
+    f"- catalog: {{sources: [{GOOD}]}}"])
+def test_sources_of_another_shape_on_main_approve_nothing(aws, may_not_sign_in, text):
+    (aws.base / "aws" / "company.yaml").write_text(text + "\n", encoding="utf-8")
+    planned_nothing(aws, PUBLIC)
+
+
+@pytest.mark.parametrize("main", [
+    {"factory_version": "0.1.0"}, {"factory_version": "0.1.0", "no_such_setting": True},
+    {"cloud": "gcp"}])
+def test_a_pull_request_that_upgrades_the_factory_is_planned(aws, main):
+    """Main is written for the release before, so only its catalogs are read."""
+    (aws.base / "aws" / "company.yaml").write_text(dump_yaml({**aws.doc, **main}),
+                                                   encoding="utf-8")
+    code, out, err = aws.run("check")
+    assert (code, err) == (0, "") and "Nothing was planned" not in out
+    assert ("plan", ACCOUNT, False) in aws.events
+
+
+def test_the_sources_alone_are_enough_on_main(aws):
+    (aws.base / "aws" / "company.yaml").write_text(f"catalog: {{sources: [{GOOD}]}}\n",
+                                                   encoding="utf-8")
+    code, out, _ = aws.run("check")
+    assert code == 0 and "Nothing was planned" not in out
+
+
+def test_a_source_of_the_releases_own_defaults_counts_as_approved(aws, monkeypatch):
+    real = load_defaults
+
+    def defaults(cloud):
+        found = real(cloud)
+        found["catalog"]["sources"] = [PUBLIC]
+        return found
+    monkeypatch.setattr(company, "load_defaults", defaults)
+    monkeypatch.setattr(jobs, "load_defaults", defaults)
+    del aws.doc["catalog"]["sources"]  # neither file names it
+    aws.save()
+    aws.merge()
+    code, out, err = aws.run("check")
+    assert (code, err) == (0, "") and "Nothing was planned" not in out
+    assert ("plan", "foundation", False) in aws.events
+
+
+# ---- check: an account without a record ----
+
+LOCAL = {"local": {}}
+AS_NEW = "Planned as new: "
+
+
+def backends(world):
+    return {root: doc["terraform"]["backend"] for root, doc in world.plans}
+
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+def test_check_plans_a_new_boundarys_account_without_the_remote_state(world, cloud):
+    world = world(cloud)
+    code, out, err = world.run("check")
+    assert (code, err) == (0, "")
+    planned = dict(world.plans)
+    assert backends(world)[ACCOUNT] == backends(world)[f"{PROD}/account"] == LOCAL
+    assert backends(world)["foundation"] != LOCAL
+    assert out.count(AS_NEW) == 2
+    # What is applied later is the same root, but for where its state is.
+    world.new_run()
+    world.boundary()
+    applied = dict(world.applied)[ACCOUNT]
+    assert applied["terraform"]["backend"] != LOCAL
+    planned[ACCOUNT]["terraform"]["backend"] = applied["terraform"]["backend"]
+    assert planned[ACCOUNT] == applied
+
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+@pytest.mark.parametrize("record", ["applied", "attempt-only", "applied-only"])
+def test_check_reads_the_state_of_a_boundary_that_has_a_record(world, cloud, record):
+    world = world(cloud)
+    if record == "attempt-only":
+        die_in_the_boundary(world)
+    else:
+        world.boundary()
+        world.new_run()
+    if record == "applied-only":
+        (world.published / cloud / "attempts" / f"{DEV}.tf.json").unlink()
+    world.doc["tags"] = {"team": "new"}  # so that it is due again
+    world.save()
+    code, out, err = world.run("check")
+    assert (code, err) == (0, "")
+    assert backends(world)[ACCOUNT] != LOCAL
+    assert backends(world)[f"{PROD}/account"] == LOCAL
+    assert out.count(AS_NEW) == 1
+    assert AS_NEW not in out.partition(f"### `{ACCOUNT}`")[2].partition("###")[0]
+
+
+def test_the_line_is_true_for_an_account_that_an_earlier_run_made(aws):
+    aws.broken["apply", BOUNDARY] = "it broke"
+    aws.broken["publish", f"{DEV}: attempt"] = "git push: failed"
+    aws.boundary()  # the account is applied, and there is no record
+    assert ("apply", ACCOUNT) in aws.events
+    shutil.rmtree(aws.published)
+    aws.published.mkdir()
+    aws.broken.clear()
+    aws.new_run()
+    out = aws.run("check")[1]
+    assert ("An account that an earlier run already made shows as new here too; the plan after "
+            "the merge shows what really changes.") in out
+    assert "nothing was applied" not in out
+
+
+def test_check_still_checks_the_specs_when_it_plans_nothing(aws, may_not_sign_in):
+    sources(aws, PUBLIC, TEAMS)
+    aws.request["region"] = "eu-west-9"
+    aws.save()
+    (aws.company / "aws" / "approvals.yaml").write_text("schema: other\n", encoding="utf-8")
+    code, out, err = aws.run("check")
+    assert (code, out, aws.events) == (1, "", [])
+    assert "aws/requests/orders.yaml: region: eu-west-9" in err
+    assert "aws/approvals.yaml: approve: is required" in err
+
+
+def test_check_needs_main(aws):
+    code = main(["pipeline", "check", "--company-folder", str(aws.company), "--published",
+                 str(aws.published), "--cloud", "aws", "--catalog", f"public={aws.catalog}"])
+    assert code == 2 and "--base" in aws.capsys.readouterr().err
 
 
 # ---- list ----

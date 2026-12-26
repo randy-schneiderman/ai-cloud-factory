@@ -4,23 +4,29 @@ An open-source, opinionated cloud factory for Azure, AWS and GCP. A company desc
 organization in reviewed specs. The factory checks them and writes the Terraform root files and
 handoff files that build the organization and tell each team where and how it may build.
 
-**Status: early work, not proven in a live org.** This is the cloud-independent core: spec
-formats, defaults, checks, the handoff file, Terraform root files and the interview. It is tested
-offline only. The [catalog](https://github.com/randy-schneiderman/cloud-factory-catalog) holds the
+**Status: early work, not proven in a live org.** It holds the cloud-independent core (spec
+formats, defaults, checks, the handoff file, Terraform root files and the interview) and the
+pipelines that run it. It is tested offline only. The [catalog](https://github.com/randy-schneiderman/cloud-factory-catalog) holds the
 Terraform it runs. Its tests run the files written here through Terraform, with simulated clouds. Nothing
 has run against a real cloud.
 
 Licensed under [Apache 2.0](LICENSE).
 
+## The pipelines
+
+A merged pull request builds or changes the organization and its boundaries, sends each handoff to
+its team, and deploys the team's app. [The setup guide](docs/pipelines.md) takes a platform team
+from nothing to a first merge. Nothing in it has run at GitHub or against a cloud.
+
+The pipelines work on GitHub.com only, take at most 250 boundaries a run, and let every team read
+the company's repository.
+
 ## Not built yet
 
 These come in later plans:
 
-- the pipelines that run these commands (next release). Two things wait for them:
-  - Nothing runs on a schedule, so an expired exception stays in force in the cloud until someone
-    runs the commands again (see [below](#when-an-exception-ends-or-trust-changes)).
-  - The pipeline check for guardrails marked `pipeline` does not exist, so until then such a
-    guardrail is not enforced. A handoff marks each guardrail `cloud` or `pipeline`.
+- renaming or removing a place, and retiring a boundary
+- deploying an app that must reach a private address
 - a proof in real test organizations. Each cloud's folder in the catalog lists what it must show
 - example app specs and the guide for app agents
 
@@ -39,7 +45,7 @@ These come in later plans:
 |---|---|---|
 | Factory (this one) | spec formats, interview, defaults, checks | open-source project |
 | Catalog | modules, solutions, blueprints | open-source project |
-| Company | company spec, boundary requests, published handoffs, optional private catalog | the company's platform team |
+| Company | company spec and boundary requests in a folder for each cloud, published handoffs on the branch `factory-published`, optional private catalog | the company's platform team |
 | Team | app spec and a copy of its handoff file | the app team |
 
 A company runs its own mirror of the factory and the catalog, at a release it chose.
@@ -50,15 +56,19 @@ More in [the design](docs/superpowers/specs/2026-12-22-cloud-factory-design.md).
 
 A person does this once, before the first run:
 
-- the factory's own two identities, one to plan and one to apply
+- the factory's own two identities, one that only reads and one that applies
 - the storage for the factory's own state, and for central audit logs
 - the groups, the identity service and, where needed, the shared networks
 - your mirrors of the factory and the catalog
+
+- the GitHub apps, environments and rulesets of [the setup guide](docs/pipelines.md)
 
 The full lists are in [the contracts](docs/contracts.md#first-time-setup) and
 [the interview guide](interview/README.md#first-time-setup).
 
 ## The commands
+
+The pipelines run these for you. This is how to do it by hand, for a try or to look at a result.
 
 The factory needs Python 3.11 or later with PyYAML and jsonschema, and git. This installs the
 two packages (installation has not been tested here):
@@ -79,18 +89,20 @@ written under a new name first, and `&&` moves it into place only after success.
 written directly, because Terraform refuses an empty `main.tf.json`.
 
 The walk below is for a company on aws. It was run against a stand-in catalog made for the
-purpose. Put three checkouts side by side:
+purpose. The pipelines read the company's files in a folder for each cloud, such as `company/aws/`.
+Put three checkouts side by side:
 
 ```text
 cloud-factory/   your mirror of this repository
 catalog/         your mirror of the catalog
 company/         the company's repository
+  aws/           company.yaml and requests/
 ```
 
-Run everything in the company's repository:
+Run everything in the cloud's folder, `company/aws/`:
 
 ```sh
-export PYTHONPATH=../cloud-factory/src
+export PYTHONPATH=../../cloud-factory/src
 ```
 
 ### 1. Describe the company
@@ -210,25 +222,25 @@ nothing else.
 
 ```sh
 mkdir -p roots/foundation roots/account/acme-orders-dev roots/boundary/acme-orders-dev handoffs
-python3 -m cloud_factory.cli foundation company.yaml --catalog public=../catalog > roots/foundation/main.tf.json
+python3 -m cloud_factory.cli foundation company.yaml --catalog public=../../catalog > roots/foundation/main.tf.json
 ```
 
 After applying it, with its outputs in `places.json`:
 
 ```sh
-python3 -m cloud_factory.cli account company.yaml requests/orders.yaml --env dev --places places.json --catalog public=../catalog > roots/account/acme-orders-dev/main.tf.json
+python3 -m cloud_factory.cli account company.yaml requests/orders.yaml --env dev --places places.json --catalog public=../../catalog > roots/account/acme-orders-dev/main.tf.json
 ```
 
 After applying that, with its outputs in `acme-orders-dev.account.json`:
 
 ```sh
-python3 -m cloud_factory.cli boundary company.yaml requests/orders.yaml --env dev --account acme-orders-dev.account.json --catalog public=../catalog > roots/boundary/acme-orders-dev/main.tf.json
+python3 -m cloud_factory.cli boundary company.yaml requests/orders.yaml --env dev --account acme-orders-dev.account.json --catalog public=../../catalog > roots/boundary/acme-orders-dev/main.tf.json
 ```
 
 After applying that, with its outputs in `acme-orders-dev.boundary.json`:
 
 ```sh
-python3 -m cloud_factory.cli handoff company.yaml requests/orders.yaml --env dev --account acme-orders-dev.account.json --outputs acme-orders-dev.boundary.json --catalog public=../catalog > handoffs/acme-orders-dev.new.yaml && mv handoffs/acme-orders-dev.new.yaml handoffs/acme-orders-dev.yaml
+python3 -m cloud_factory.cli handoff company.yaml requests/orders.yaml --env dev --account acme-orders-dev.account.json --outputs acme-orders-dev.boundary.json --catalog public=../../catalog > handoffs/acme-orders-dev.new.yaml && mv handoffs/acme-orders-dev.new.yaml handoffs/acme-orders-dev.yaml
 ```
 
 The handoff is published to the team's repository. It holds no secrets, and an output marked
@@ -244,8 +256,8 @@ sensitive is refused. So are the outputs of another boundary.
 
 Run `account`, `boundary` and `handoff` again for the boundary, apply the two roots and publish
 the handoff, whenever an exception for it is added, changed or removed or expires, or
-`iam.trusted` changes for its team. **No scheduled run does this yet; it comes with the pipelines. Until
-someone does it, an expired exception stays in force in the cloud.** Meanwhile `app` refuses every
+`iam.trusted` changes for its team. The pipelines do this, the nightly run included. By hand, an
+expired exception stays in force in the cloud until you do. Meanwhile `app` refuses every
 app of that boundary, because the published handoff no longer matches the company spec.
 
 ### 4. Check an app and write its root
@@ -269,7 +281,7 @@ use:
 ```
 
 ```sh
-mkdir roots/app/acme-orders-dev && python3 -m cloud_factory.cli app app/acme-orders-dev/app.yaml --published handoffs/acme-orders-dev.yaml --company company.yaml --catalog public=../catalog > roots/app/acme-orders-dev/main.tf.json
+mkdir roots/app/acme-orders-dev && python3 -m cloud_factory.cli app app/acme-orders-dev/app.yaml --published handoffs/acme-orders-dev.yaml --company company.yaml --catalog public=../../catalog > roots/app/acme-orders-dev/main.tf.json
 ```
 
 **The root goes into a new, empty folder, never into the team's.** Terraform also loads every other
@@ -283,7 +295,7 @@ only compared with the published one.
 ### Check a catalog
 
 ```sh
-python3 -m cloud_factory.cli catalog ../catalog
+python3 -m cloud_factory.cli catalog ../../catalog
 ```
 
 ## Working on the factory

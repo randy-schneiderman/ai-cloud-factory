@@ -56,6 +56,7 @@ class Terraform:
 
     def plan(self, text, *, lock=True):
         root = root_of(text)
+        self.world.plans.append((root, json.loads(text)))
         self._happens("plan", root, lock)
         world = self.world
         changes = world.changes.get(root, [])
@@ -90,9 +91,11 @@ class World:
     def __init__(self, tmp_path, cloud, catalog, monkeypatch, capsys):
         self.cloud, self.catalog, self.capsys = cloud, catalog, capsys
         self.tmp, self.company, self.published = tmp_path, tmp_path / "company", tmp_path / "pub"
+        self.base = tmp_path / "base"  # main, as `check` sees it beside a pull request
         self.published.mkdir()
         self.events, self.applied, self.terraforms, self.snapshots = [], [], [], []
         self.broken, self.changes, self.prior, self.states = {}, {}, {}, {}
+        self.plans = []  # every root that was planned
         self.roles, self.places = [], None
         self.team = GitHub()
         self.home = GitHub("acme/cloud-factory-company", 99, 1234567)
@@ -125,6 +128,12 @@ class World:
                         "environments": {"dev": {"place": "workloads/nonprod"},
                                          "prod": {"place": "workloads/prod"}}}
         self.save()
+        self.merge()
+
+    def merge(self):
+        """Make main hold what the company folder does."""
+        shutil.rmtree(self.base, ignore_errors=True)
+        shutil.copytree(self.company, self.base)
 
     def save(self):
         folder = self.company / self.cloud
@@ -220,6 +229,8 @@ class World:
 
     def run(self, command, *more):
         """(exit code, stdout, stderr) of one pipeline command."""
+        if command == "check":
+            more = ("--base", self.base, *more)
         code = main(["pipeline", command, "--company-folder", str(self.company), "--published",
                      str(self.published), "--cloud", self.cloud, "--catalog",
                      f"public={self.catalog}", *map(str, more)])
@@ -279,6 +290,7 @@ class World:
         """What a later run finds: the records, and nothing of the one before."""
         self.events.clear()
         self.applied.clear()
+        self.plans.clear()
         self.snapshots.clear()
         shutil.rmtree(self.tmp / "results", ignore_errors=True)
 

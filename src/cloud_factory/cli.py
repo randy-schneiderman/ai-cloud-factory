@@ -26,6 +26,7 @@ from .inputs import (about, company_at, file_beside, foundation_parts, gather, p
 from .interview import company_from_answers, summary
 from .pipeline import jobs
 from .pipeline.app import app as deploy_app
+from .pipeline.catalogs import catalogs
 from .pipeline.common import Unfinished
 from .pipeline.report import report
 from .render import render_account, render_app, render_boundary, render_foundation, to_tf_json
@@ -255,6 +256,20 @@ class _Clone(argparse.Action):
         setattr(namespace, self.dest, clones)
 
 
+class _Clones(argparse.Action):
+    """Take every clone in the folder that `pipeline catalogs` made. Each has its source's name."""
+
+    def __call__(self, parser, namespace, value, option_string=None):
+        try:
+            entries = sorted(os.scandir(value), key=lambda entry: entry.name)
+        except OSError as error:
+            parser.error(f"{option_string}: {value} cannot be read ({error.strerror})")
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                parser.error(f"{option_string}: {entry.path} is not a folder")
+        setattr(namespace, self.dest, {entry.name: Path(entry.path) for entry in entries})
+
+
 def _date(text):
     try:
         if _DATE.fullmatch(text):
@@ -278,14 +293,27 @@ def _pipeline_commands(commands):
         added.add_argument("--published", required=True, type=Path, metavar="PATH",
                            help="a checkout of its branch factory-published")
         added.add_argument("--cloud", required=True, choices=CLOUDS)
-        _catalog_option(added)
+        clones = added.add_mutually_exclusive_group(required=True)
+        _catalog_option(clones, required=False)
+        clones.add_argument("--catalogs", action=_Clones, dest="catalog", metavar="FOLDER",
+                            help="the folder that `pipeline catalogs` made")
         return added
 
     def result_option(added):
         added.add_argument("--result", type=Path, default=Path("result.json"), metavar="FILE",
                            help="where to write how it ended (default: result.json)")
 
-    command("check", jobs.check, "check the specs and show what a merge would do")
+    summary = "clone the catalogs that the company names"
+    added = group.add_parser("catalogs", help=summary, description=summary)
+    added.set_defaults(run=catalogs, today=None)
+    added.add_argument("--company-folder", required=True, type=Path, metavar="PATH",
+                       help="a checkout of the company repo")
+    added.add_argument("--cloud", required=True, choices=CLOUDS)
+    added.add_argument("--into", required=True, type=Path, metavar="FOLDER",
+                       help="a new folder; each clone gets the name of its source")
+    added = command("check", jobs.check, "check the specs and show what a merge would do")
+    added.add_argument("--base", required=True, type=Path, metavar="PATH",
+                       help="a checkout of the company repo's main, read only for its catalogs")
     added = command("list", jobs.list_due, "list the boundaries that need a run, as JSON")
     added.add_argument("--everything", action="store_true", help="all boundaries")
     result_option(command("foundation", jobs.foundation, "apply the organization's root"))
@@ -309,8 +337,8 @@ def _pipeline_commands(commands):
     added.add_argument("--env", required=True, help="the environment that the job runs in")
 
 
-def _catalog_option(added):
-    added.add_argument("--catalog", action=_Clone, required=True, metavar="NAME=PATH",
+def _catalog_option(added, required=True):
+    added.add_argument("--catalog", action=_Clone, required=required, metavar="NAME=PATH",
                        help="a git checkout of the catalog source NAME; may repeat")
 
 

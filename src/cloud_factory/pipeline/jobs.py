@@ -15,7 +15,8 @@ from functools import partial
 from pathlib import Path
 
 from ..boundaries import Boundary
-from ..documents import dump_yaml
+from ..company import load_defaults
+from ..documents import dump_yaml, load_yaml
 from ..errors import SpecError
 from ..handoff import build_handoff
 from ..inputs import foundation_parts, gather, output_values, place_ids, read_catalog
@@ -47,9 +48,69 @@ def _source_problems(company):
 
 
 @guarded
+def _sources_on_main(base, name):
+    """The name and address of each catalog that the file `name` of the checkout `base` lists.
+
+    Nothing else is read or checked: main is written for the release that it names, and a pull
+    request that upgrades the factory runs the checks of the next one.
+    """
+    if not is_plain(base, name):
+        return []
+    catalog = load_yaml(base / name).get("catalog")
+    sources = catalog.get("sources") if isinstance(catalog, dict) else None
+    if not (isinstance(sources, list) and all(
+            isinstance(source, dict) and isinstance(source.get("name"), str)
+            and isinstance(source.get("url"), str) for source in sources)):
+        return []
+    return [(source["name"], source["url"]) for source in sources]
+
+
+def _new_sources(job, base):
+    """The catalogs of `job` that are not approved: main does not name them with the same name and
+    address, and the running release does not bring them itself."""
+    try:
+        known = _sources_on_main(base, f"{job.cloud}/company.yaml")
+    except SpecError:
+        known = []
+    # As company_at combines them: what the file does not say comes from the defaults.
+    known += [(source["name"], source["url"])
+              for source in load_defaults(job.cloud)["catalog"].get("sources", [])]
+    return [source for source in job.company["catalog"]["sources"]
+            if (source["name"], source["url"]) not in known]
+
+
+def _not_planned(new):
+    """What `check` shows in place of the plans."""
+    return "\n".join([
+        "## Cloud factory: what merging this would do", "",
+        "Nothing was planned here. Planning runs the code of the catalogs, and main does not "
+        "name these yet, or its list of catalogs cannot be read:", "",
+        *(f"- {as_code(source['name'])}: {as_code(source['url'])}" for source in new), "",
+        "The specs were checked. The plan comes after the merge."]) + "\n"
+
+
+_AS_NEW = ("Planned as new: the factory has no record of this boundary yet. An account that an "
+           "earlier run already made shows as new here too; the plan after the merge shows what "
+           "really changes.")
+
+
+def _planned_as_new(root_text):
+    """The root with a local state in place of the cloud's, so that its plan reads and writes
+    nothing remote. Where a root has no state yet, Terraform writes an empty one on azure and gcp,
+    also with -lock=false, and the identity of a pull request may not write."""
+    doc = json.loads(root_text)
+    doc["terraform"]["backend"] = {"local": {}}
+    return to_tf_json(doc)
+
+
+@guarded
 def check(args) -> str:
     """Check the specs and show what a merge would do to the foundation and the accounts. This
-    only reads, without a lock: the identity of a pull request may not write."""
+    only reads, without a lock: the identity of a pull request may not write.
+
+    Terraform loads the catalogs' modules, which can run code. So nothing is planned unless main,
+    which was approved, names every catalog.
+    """
     job = begin(args)
     problems = _source_problems(job.company)
     try:
@@ -62,13 +123,16 @@ def check(args) -> str:
         raise SpecError(problems)
     foundation = to_tf_json(render_foundation(job.company, approved, documents))
     wanted = due(job.company, boundaries, approved, job.records, job.today, everything=False)
+    new = _new_sources(job, args.base)
+    if new:
+        return _not_planned(new)
     parts = [["## Cloud factory: what merging this would do", "",
               "What a plan would delete, replace or forget needs a second approval after the "
               "merge."]]
 
-    def show(root, text, terraform):
+    def show(root, text, terraform, note=()):
         try:
-            parts.append(plan_lines(root, terraform.plan(text(), lock=False).doc))
+            parts.append([*plan_lines(root, terraform.plan(text(), lock=False).doc), *note])
         except SpecError as error:
             problems.extend(f"{root}: {problem}" for problem in error.problems)
             parts.append([f"### {as_code(root)}", "", "This could not be planned:", "",
@@ -88,9 +152,16 @@ def check(args) -> str:
                               f"{as_code(boundary.place)} does not exist yet."])
             elif planned < MOST_PLANNED:
                 planned += 1
-                show(root, lambda b=boundary: to_tf_json(
-                    render_account(job.company, b, places, approved, job.today)),
-                    factory.terraform)
+                # The account goes first, so it may be there without either record.
+                new = (job.records.applied(boundary.id) is None
+                       and job.records.attempt(boundary.id) is None)
+
+                def text(b=boundary, new=new):
+                    root_text = to_tf_json(
+                        render_account(job.company, b, places, approved, job.today))
+                    return _planned_as_new(root_text) if new else root_text
+
+                show(root, text, factory.terraform, ["", _AS_NEW] if new else [])
             else:
                 left_out += 1
     if left_out:
