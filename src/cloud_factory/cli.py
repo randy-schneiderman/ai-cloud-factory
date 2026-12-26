@@ -1,8 +1,8 @@
 """The command line. It reads files, calls the other modules and prints.
 
-The result goes to stdout, and only when the command succeeds. `pipeline check` and `pipeline
-report` also give theirs when only a part of the work failed. Problems go to stderr, one per
-line. So do notes, which start with `note:` and reject nothing.
+The result goes to stdout, and only when the command succeeds. `pipeline check`, `pipeline report`
+and `pipeline app` also give theirs when only a part of the work failed. Problems go to stderr, one
+per line. So do notes, which start with `note:` and reject nothing.
 Exit status: 0 success, 1 rejected, 2 wrong usage.
 """
 import argparse
@@ -25,6 +25,7 @@ from .inputs import (about, company_at, file_beside, foundation_parts, gather, p
                      read_catalog, terraform_outputs)
 from .interview import company_from_answers, summary
 from .pipeline import jobs
+from .pipeline.app import app as deploy_app
 from .pipeline.common import Unfinished
 from .pipeline.report import report
 from .render import render_account, render_app, render_boundary, render_foundation, to_tf_json
@@ -301,6 +302,11 @@ def _pipeline_commands(commands):
                        help="the result.json of every job, each in a folder of its own")
     added.add_argument("--listed", required=True, type=Path, metavar="FILE",
                        help="what `pipeline list` printed")
+    added = command("app", deploy_app, "check and plan a team's app, and deploy it from the "
+                    "default branch")
+    added.add_argument("--team-folder", required=True, type=Path, metavar="PATH",
+                       help="a checkout of the team's repository at the commit of this run")
+    added.add_argument("--env", required=True, help="the environment that the job runs in")
 
 
 def _catalog_option(added):

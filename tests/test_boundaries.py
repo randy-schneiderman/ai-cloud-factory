@@ -83,8 +83,30 @@ def test_all_requests_checked_together(company, make_request):
     assert len(found) == 3
 
 
+@pytest.mark.parametrize("name", ["acme/orders", "acme/renamed"])
+def test_one_repository_cannot_have_an_environment_twice(name, company, make_request):
+    """Both would be deployed from deploy/aws/dev. The IDs say which repository it is."""
+    requests = {"one.yaml": make_request(app="one", envs=["dev", "prod"]),
+                "two.yaml": {**make_request(app="two", envs=["dev"]), "team_repo": name}}
+    assert problems(check_requests, company, requests) == [
+        "deploy/aws/dev of repository 7654321, owner 1234567: is the folder of one.yaml: "
+        "environments.dev and two.yaml: environments.dev; each boundary needs a folder of "
+        "its own"]
+
+
+@pytest.mark.parametrize("ids, envs", [
+    ({}, ["test"]), ({"repository": "5"}, ["dev"]), ({"owner": "5"}, ["dev"])])
+def test_one_repository_may_have_several_apps(ids, envs, company, make_request):
+    two = make_request(app="two", envs=envs)
+    two["team_repo_ids"].update(ids)
+    requests = {"one.yaml": make_request(app="one", envs=["dev"]), "two.yaml": two}
+    assert len(check_requests(company, requests)) == 2
+
+
 def test_check_requests_returns_boundaries_in_file_order(company, make_request):
-    result = check_requests(company, {"b.yaml": make_request(app="bee", envs=["dev"]),
+    bee = make_request(app="bee", envs=["dev"])
+    bee["team_repo_ids"]["repository"] = "5"
+    result = check_requests(company, {"b.yaml": bee,
                                       "a.yaml": make_request(app="ant", envs=["dev"])})
     assert [b.id for b in result] == ["acme-ant-dev", "acme-bee-dev"]
 
@@ -120,8 +142,9 @@ def test_gcp_project_id_rules(pattern, app, fault, make_company, make_request):
                                      "{org}-{app-{env}", "{org}-{}"])
 def test_bad_naming_pattern_reported_once(company, make_request, pattern):
     company["naming"]["boundary"] = pattern
-    found = problems(check_requests, company, {"one.yaml": make_request(),
-                                               "two.yaml": make_request(app="billing")})
+    two = make_request(app="billing")
+    two["team_repo_ids"]["repository"] = "5"
+    found = problems(check_requests, company, {"one.yaml": make_request(), "two.yaml": two})
     assert len(found) == 1
     assert found[0].startswith("naming.boundary:")
 

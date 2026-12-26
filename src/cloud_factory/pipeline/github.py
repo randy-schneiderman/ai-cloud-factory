@@ -58,6 +58,7 @@ class Caller:
     factory_repo: str
     factory_tag: str
     factory_commit: str
+    commit: str | None = None  # the calling repository's; None if the token does not name it
 
 
 _CLAIMS = {
@@ -69,7 +70,9 @@ _CLAIMS = {
     "environment": r"[^\x00-\x1f\x7f]+",
     "job_workflow_ref": rf"({_REPO})/\.github/workflows/{_NAME}@refs/tags/({_TAG})",
     "job_workflow_sha": _SHA,
+    "sha": _SHA,
 }
+_OPTIONAL = ("environment", "sha")  # who needs one checks that it is there
 
 
 def _claims(text):
@@ -95,7 +98,7 @@ def caller(token: Callable[[str], str]) -> Caller:
     found, problems = {}, []
     for name, form in _CLAIMS.items():
         value = claims.get(name)
-        if name == "environment" and name not in claims:
+        if name in _OPTIONAL and name not in claims:
             continue
         found[name] = re.fullmatch(form, value) if isinstance(value, str) else None
         if found[name] is None:
@@ -109,7 +112,8 @@ def caller(token: Callable[[str], str]) -> Caller:
         repository=claims["repository"], repository_id=claims["repository_id"],
         owner_id=claims["repository_owner_id"], ref=claims["ref"], event=claims["event_name"],
         environment=claims.get("environment"), factory_repo=workflow[1],
-        factory_tag=workflow[2], factory_commit=claims["job_workflow_sha"])
+        factory_tag=workflow[2], factory_commit=claims["job_workflow_sha"],
+        commit=claims.get("sha"))
 
 
 def company_repo(caller: Caller) -> str:
@@ -156,6 +160,22 @@ def _git(folder, *args, text=None):
     if done.returncode:
         raise SpecError([f"git {args[0]}: failed (exit status {done.returncode})"])
     return done.stdout.decode("utf-8", "surrogateescape")
+
+
+def checkout_problems(folder, commit: str, names: list[str]) -> list[str]:
+    """Why the files `names` in `folder` may not be those of `commit`."""
+    try:
+        top = _git(folder, "rev-parse", "--show-toplevel").removesuffix("\n")
+        head = _git(folder, "rev-parse", "HEAD").strip()
+    except SpecError:
+        top = head = None
+    if top is None or os.path.realpath(top) != os.path.realpath(folder):
+        return ["the folder of this repository is not a checkout of it"]
+    if head != commit:
+        return ["the checkout of this repository is not at the commit of this run"]
+    if _git(folder, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", *names):
+        return [f"{' or '.join(names)}: the files differ from the commit of this run"]
+    return []
 
 
 def _changed(records):
@@ -398,7 +418,7 @@ def _differing(repo, files, commit, api):
     return differing
 
 
-def _head(repo, branch, api):
+def head_of(repo: str, branch: str, api: Run) -> str | None:
     """The last commit of a branch, or None if there is no such branch."""
     try:
         answer = _ask(api, "GET", f"repos/{repo}/git/ref/heads/{quote(branch, safe='/')}")
@@ -454,7 +474,7 @@ def open_pull_request(repo: str, branch: str, files: dict[str, str], title: str,
     if default == branch:
         raise SpecError([f"{repo}: its default branch is the factory's own branch {branch}"])
     try:
-        base = _head(repo, default, api)
+        base = head_of(repo, default, api)
     except ApiError as error:
         if error.status != 409:
             raise
@@ -467,7 +487,7 @@ def open_pull_request(repo: str, branch: str, files: dict[str, str], title: str,
         if not missing:
             return ""
         commit = _commit(repo, base, missing, title, api)
-        if _head(repo, branch, api) is None:
+        if head_of(repo, branch, api) is None:
             _ask(api, "POST", f"repos/{repo}/git/refs",
                  {"ref": f"refs/heads/{branch}", "sha": commit})
         else:  # left from one that was merged or closed

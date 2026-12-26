@@ -336,6 +336,10 @@ No stored keys. The identity accepts a GitHub OIDC token only when all of these 
 | `sub` | **equals** `deploy_subject` | **equals** `deploy_subject` | **equals** `deploy_subject` |
 
 - No wildcards and no patterns.
+- One repository has each environment of a cloud once: no two requests may name the same
+  `team_repo_ids` and environment. Both would be deployed from `deploy/<cloud>/<env>`, and on gcp
+  both would get one subject. A repository may have several apps in different environments or
+  clouds.
 - aws: `StringEquals` on `sub` and `aud` in the role's trust policy.
 - azure: a standard federated identity credential, not the flexible preview.
 - gcp: `google.subject` holds at most 127 bytes and `deploy_subject` is longer. So:

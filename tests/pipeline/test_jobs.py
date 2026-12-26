@@ -682,7 +682,9 @@ def ask_for(world, accounts):
         envs = {"dev": {"place": "workloads/nonprod"}, "prod": {"place": "workloads/prod"}}
         if accounts % 2 and number == 1:
             del envs["prod"]
-        request = {**world.request, "app": f"app{number:02}", "environments": envs}
+        request = {**world.request, "app": f"app{number:02}", "environments": envs,
+                   # A repository of its own: one cannot have an environment twice.
+                   "team_repo_ids": {"owner": "1234567", "repository": str(number)}}
         (world.company / "aws" / "requests" / f"app{number:02}.yaml").write_text(
             dump_yaml(request), encoding="utf-8")
 

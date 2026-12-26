@@ -194,7 +194,7 @@ def _check(company, requests, today):
     today = today or date.today()
     pattern_problems = _pattern_problems(company["naming"]["boundary"])
     boundaries, problems, sources = [], list(pattern_problems), {}
-    subscriptions = {}
+    subscriptions, folders = {}, {}
     for prefix, request in requests:
         try:
             validate(request, "request")
@@ -209,11 +209,16 @@ def _check(company, requests, today):
             for b in expanded:
                 sources.setdefault(b.id, []).append((prefix, b.env))
         for b in expanded:
+            # The IDs, since a repository's name can be written in more than one way or change.
+            folder = (f"deploy/{b.cloud}/{b.env} of repository {b.team_repo_ids['repository']}, "
+                      f"owner {b.team_repo_ids['owner']}")
+            folders.setdefault(folder, []).append((prefix, b.env))
             if b.existing_id is not None:
                 # Subscription IDs are the same ID however their letters are written.
                 subscriptions.setdefault(b.existing_id.lower(), []).append((prefix, b.env))
     problems += (_repeat_problems(sources, "boundary ID", "its own")
-                 + _repeat_problems(subscriptions, "existing_id", "its own subscription"))
+                 + _repeat_problems(subscriptions, "existing_id", "its own subscription")
+                 + _repeat_problems(folders, "folder", "a folder of its own"))
     if problems:
         raise SpecError(problems)
     return boundaries
@@ -231,7 +236,8 @@ def expand_request(company: dict, request: dict, *,
 
 def check_requests(company: dict, requests: dict[str, dict], *,
                    today: date | None = None) -> list[Boundary]:
-    """Expand every request, keyed by file name, and check that no two share an ID."""
+    """Expand every request, keyed by file name, and check that no two share an ID or a team's
+    folder."""
     return _check(company, [(f"{name}: ", requests[name]) for name in sorted(requests)], today)
 
 
