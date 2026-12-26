@@ -21,11 +21,14 @@ into a spec that holds only what differs from the factory's defaults.
 
 ## Before the questions
 
-Run `detect` first, for every organization, new or not, with the cloud's command line signed in.
-Run it in the company's repository, with the real path of the factory's folder:
+The company's repository has a folder for each cloud, such as `aws/`, which holds that cloud's
+`company.yaml`, requests and policy files. Run every command in this guide there.
+
+Run `detect` first, for every organization, new or not, with the cloud's command line signed in,
+with the real path of the factory's folder:
 
 ```sh
-export PYTHONPATH=../cloud-factory/src
+export PYTHONPATH=../../cloud-factory/src
 python3 -m cloud_factory.cli detect aws > detected.new.yaml && mv detected.new.yaml detected.yaml   # or azure, gcp
 ```
 
@@ -89,11 +92,11 @@ The factory needs Python 3.11 or later with PyYAML and jsonschema.
 
 ## Writing the spec
 
-Run these in the company's repository, where `answers.yaml` holds the answers and `company.yaml`
+Run these in the cloud's folder of the company's repository, where `answers.yaml` holds the answers and `company.yaml`
 is the company spec; use the real paths of both, and of the factory's folder.
 
 ```sh
-export PYTHONPATH=../cloud-factory/src
+export PYTHONPATH=../../cloud-factory/src
 python3 -m cloud_factory.cli interview answers.yaml --summary
 python3 -m cloud_factory.cli interview answers.yaml > company.new.yaml && mv company.new.yaml company.yaml
 ```
@@ -130,10 +133,11 @@ Comments in the old file are not kept.
 
 1. Show the person the summary and ask whether it is right. If not, correct the answers and run
    the commands again.
-2. Commit `company.yaml`, and any policy files it names, on a new branch of the company's
+2. Commit `<cloud>/company.yaml`, and any policy files it names, on a new branch of the company's
    repository. Do not commit the answers file or `detected.yaml`.
 3. Open a pull request with the summary as its description.
-4. Give the person the first-time setup list below.
+4. Give the person the first-time setup list below and
+   [the pipelines' setup guide](../docs/pipelines.md).
 
 ## First-time setup
 
@@ -144,7 +148,7 @@ them against the cloud's current documentation, and mark any you could not try a
 
 | What must exist | Cloud | Details |
 |---|---|---|
-| The factory's own identities, one to plan and one to apply, created with the command line | all | [The factory's identity](../docs/contracts.md#the-factorys-identity) |
+| The factory's own identities, one that only reads and one that applies, created with the command line | all | [The factory's identity](../docs/contracts.md#the-factorys-identity) |
 | The storage for the factory's own state, as named in `factory_state`, with old and deleted state recoverable | all | [State recovery](../docs/contracts.md#state-recovery) |
 | The storage behind `org.audit_log_destination`, when audit logs are central (for the company or for any exception) | all | [Audit logs](../docs/contracts.md#audit-logs) |
 | A bucket policy on it that lets CloudTrail write from the organization's accounts | aws | [Audit logs](../docs/contracts.md#audit-logs) |
@@ -154,7 +158,8 @@ them against the cloud's current documentation, and mark any you could not try a
 | The subnets of each network shared with the organization or OU | aws | [Network](../docs/contracts.md#network) |
 | A Shared VPC host project for each network | gcp | [Network](../docs/contracts.md#network) |
 | The groups listed in `iam.groups` | all | [Access](../docs/contracts.md#access) |
-| Your mirrors of the factory and the catalog | all | |
+| Your mirrors of the factory and the catalog | all | [Setup guide](../docs/pipelines.md#1-mirrors-and-the-companys-repo) |
+| The GitHub apps, the branch `factory-published`, the environments and the rulesets | all | [Setup guide](../docs/pipelines.md) |
 
 Turning on the identity service is likely to need the console. Say so for each step where you find
 no command.
