@@ -240,11 +240,26 @@ class World:
         code, out, err = self.run("foundation", *self._result_option("foundation"))
         return code, self.result(), err
 
-    def boundary(self, env="dev"):
+    def _one_boundary(self, command, env):
         id_ = f"acme-orders-{env}"
-        code, _, err = self.run("boundary", "--request", f"{self.cloud}/requests/orders.yaml",
+        code, _, err = self.run(command, "--request", f"{self.cloud}/requests/orders.yaml",
                                 "--env", env, *self._result_option(id_))
         return code, self.result(id_), err
+
+    def apply_boundary(self, env="dev"):
+        return self._one_boundary("boundary", env)
+
+    def handover(self, env="dev"):
+        return self._one_boundary("handover", env)
+
+    def boundary(self, env="dev"):
+        """Both steps of a boundary's job, as the workflow runs them: the second only when the
+        first succeeded."""
+        code, result, err = self.apply_boundary(env)
+        if code:
+            return code, result, err
+        code, result, more = self.handover(env)
+        return code, result, err + more
 
     def report(self, listed=None):
         path = self.tmp / "listed.json"

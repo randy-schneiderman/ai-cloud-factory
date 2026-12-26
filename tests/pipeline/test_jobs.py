@@ -6,21 +6,23 @@ from datetime import timedelta
 
 import pytest
 
-from cloud_factory.documents import load_yaml
+from cloud_factory.documents import dump_yaml, load_yaml
 from cloud_factory.pipeline import common
 from stand_ins import (CLOUDS, DEV, IDENTITY, PROD, SECRET, SUBSCRIPTION, aws, azure, catalogs,
                        removal, role_assignment, world)
 
 ACCOUNT, BOUNDARY = f"{DEV}/account", f"{DEV}/boundary"
-EVERY = ("check", "list", "foundation", "boundary", "report")
+EVERY = ("check", "list", "foundation", "boundary", "handover", "report")
+WAITING = "applied, but not handed over yet"
 
 
 def run(world, command):
     """Any of the commands, with what it needs."""
-    more = {"boundary": ("--request", f"{world.cloud}/requests/orders.yaml", "--env", "dev"),
+    one = ("--request", f"{world.cloud}/requests/orders.yaml", "--env", "dev")
+    more = {"boundary": one, "handover": one,
             "report": ("--results", world.tmp / "none", "--listed", world.tmp / "none.json"),
             }.get(command, ())
-    if command in ("foundation", "boundary"):
+    if command in ("foundation", "boundary", "handover"):
         more = (*more, "--result", world.tmp / "result.json")
     return world.run(command, *more)
 
@@ -466,7 +468,7 @@ def test_a_spec_for_another_release_is_refused(aws, command):
     assert aws.events == []
 
 
-@pytest.mark.parametrize("command", ["foundation", "boundary", "report"])
+@pytest.mark.parametrize("command", ["foundation", "boundary", "handover", "report"])
 @pytest.mark.parametrize("claim, value", [
     ("event_name", "pull_request"), ("event_name", "pull_request_target"),
     ("ref", "refs/heads/other"), ("ref", "refs/tags/main"), ("ref", "refs/pull/1/merge")])
@@ -525,10 +527,191 @@ def test_terraform_is_signed_in_as_the_factory(world, monkeypatch):
     assert not os.path.exists(env["GOOGLE_APPLICATION_CREDENTIALS"])  # removed at the end
 
 
-def test_without_a_github_token_nothing_is_applied(aws, monkeypatch):
+def no_api_token(world, monkeypatch):
     monkeypatch.delenv("GH_TOKEN", raising=False)
     monkeypatch.setattr(common, "OUTSIDE",
                         common.Outside(**{**vars(common.OUTSIDE), "api": common.gh_runner}))
-    code, result, _ = aws.boundary()
-    assert code == 1 and result["problems"][0].startswith("GH_TOKEN: is not set")
+
+
+def test_only_the_delivery_needs_the_api(aws, monkeypatch):
+    no_api_token(aws, monkeypatch)
+    assert aws.apply_boundary()[0] == 0
+    code, result, _ = aws.handover()
+    assert (code, result["status"]) == (1, "applied")
+    assert result["problems"][0].startswith(
+        "applied, but its handoff is not delivered: GH_TOKEN: is not set")
+    assert aws.did("publish")[-1] == ("publish", f"{DEV}: applied")
+
+
+# ---- the two steps of a boundary's job ----
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+def test_the_boundary_publishes_only_the_attempt(world, cloud):
+    world = world(cloud)
+    code, result, err = world.apply_boundary()
+    assert (code, err) == (0, "")
+    assert result == {"root": BOUNDARY, "status": "failed", "approve": [], "problems": [WAITING]}
+    assert world.did("publish", "github") == [("publish", f"{DEV}: attempt")]
+    # The record and the handoff wait in the checkout.
+    assert world.records.applied(DEV)["delivered"] is False and not world.records.unfinished(DEV)
+    assert f"{cloud}/handoffs/{DEV}.yaml" in world.files()
+
+
+def test_the_handover_publishes_and_then_delivers(aws):
+    aws.apply_boundary()
+    handoff = aws.files()[f"aws/handoffs/{DEV}.yaml"]
+    aws.events.clear()
+    code, result, err = aws.handover()
+    assert (code, err) == (0, "")
+    assert result == {"root": BOUNDARY, "status": "applied", "approve": [], "problems": []}
+    assert aws.events[0] == ("publish", f"{DEV}: applied")
+    assert aws.events[-1] == ("publish", f"{DEV}: delivered")
+    assert {event[0] for event in aws.events[1:-1]} == {"github"}
+    pull, = aws.team.pulls
+    assert aws.team.files(pull["head"]["ref"])["deploy/aws/dev/handoff.yaml"] == handoff
+    assert aws.records.applied(DEV)["delivered"] is True
+    # A second time there is nothing left to do.
+    aws.events.clear()
+    assert aws.handover()[:2] == (0, result) and aws.events == []
+
+
+@pytest.mark.parametrize("how", ["stopped account", "stopped boundary", "failed account",
+                                 "failed boundary", "no result"])
+def test_without_a_waiting_apply_nothing_is_handed_over(aws, how):
+    if how.startswith("stopped"):
+        aws.changes[ACCOUNT if "account" in how else BOUNDARY] = [removal("module.x.y")]
+    elif how.startswith("failed"):
+        aws.broken["apply", ACCOUNT if "account" in how else BOUNDARY] = "it broke"
+    result = None if how == "no result" else aws.apply_boundary()[1]
+    before = aws.files()
+    aws.events.clear()
+    assert aws.handover() == (0, result, "")
+    assert aws.events == [] and aws.files() == before
+
+
+def test_the_result_of_another_boundary_is_refused(aws):
+    aws.apply_boundary()
+    other = aws.tmp / "results" / f"result-{PROD}"
+    other.mkdir()
+    shutil.copy(aws.tmp / "results" / f"result-{DEV}" / "result.json", other)
+    before, result = aws.files(), aws.result(PROD)
+    aws.events.clear()
+    code, after, err = aws.handover("prod")
+    assert code == 1 and f"is the result of {BOUNDARY}" in err
+    assert (after, aws.events, aws.files()) == (result, [], before)
+
+
+@pytest.mark.parametrize("text", ["", "[]", '{"root": "foundation"}'])
+def test_a_result_that_cannot_be_read_hands_nothing_over(aws, text):
+    aws.apply_boundary()
+    (aws.tmp / "results" / f"result-{DEV}" / "result.json").write_text(text, encoding="utf-8")
+    aws.events.clear()
+    code, _, err = aws.run("handover", "--request", "aws/requests/orders.yaml", "--env", "dev",
+                           *aws._result_option(DEV))
+    assert code == 1 and "result.json: " in err and aws.events == []
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_a_checkout_without_the_record_of_this_apply_hands_nothing_over(aws, earlier):
+    if earlier:
+        aws.boundary()
+    aws.apply_boundary()
+    # As a new checkout would have it: only what was published.
+    restore_published(aws)
+    aws.events.clear()
+    code, result, _ = aws.handover()
+    assert (code, result["status"]) == (1, "failed")
+    assert "holds no record of this apply" in result["problems"][0]
     assert aws.events == []
+
+
+def test_a_handover_that_cannot_publish_stays_failed(aws):
+    aws.apply_boundary()
+    aws.broken["publish", f"{DEV}: applied"] = "git push: failed"
+    code, result, err = aws.handover()
+    assert (code, result["root"], result["status"]) == (1, BOUNDARY, "failed")
+    assert result["problems"] == ["applied, but not published: git push: failed"]
+    assert err == f"{BOUNDARY}: applied, but not published: git push: failed\n"
+    assert aws.did("github") == []
+
+
+def test_an_unforeseen_error_in_the_delivery_still_says_applied(aws):
+    aws.apply_boundary()
+
+    def broken(*_):
+        raise KeyError(SECRET)
+    aws.team.answer = broken
+    code, result, err = aws.handover()
+    assert (code, result["status"]) == (1, "applied")
+    assert "is not delivered: cloud-factory: unexpected error (KeyError" in result["problems"][0]
+    assert SECRET not in json.dumps(result) + err
+
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+@pytest.mark.parametrize("earlier", [False, True])
+def test_the_next_run_does_a_boundary_again_that_was_not_handed_over(world, cloud, earlier):
+    world = world(cloud)
+    if earlier:
+        world.boundary()
+        world.doc["tags"] = {"team": "new"}
+        world.save()
+    world.apply_boundary()
+    restore_published(world)  # the job died, and its checkout with it
+    world.new_run()
+    assert world.records.unfinished(DEV)
+    assert DEV in [entry["id"] for entry in json.loads(world.run("list")[1])]
+    assert world.boundary()[1]["status"] == "applied"
+    assert ("apply", BOUNDARY) in world.events
+
+
+def restore_published(world):
+    """Put back what the last publish had."""
+    files = world.snapshots[-1]
+    shutil.rmtree(world.published)
+    for name, text in files.items():
+        path = world.published / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+# ---- many due accounts ----
+
+def ask_for(world, accounts):
+    """Requests for this many boundaries in all."""
+    for number in range(1, (accounts + 1) // 2):
+        envs = {"dev": {"place": "workloads/nonprod"}, "prod": {"place": "workloads/prod"}}
+        if accounts % 2 and number == 1:
+            del envs["prod"]
+        request = {**world.request, "app": f"app{number:02}", "environments": envs}
+        (world.company / "aws" / "requests" / f"app{number:02}.yaml").write_text(
+            dump_yaml(request), encoding="utf-8")
+
+
+def planned(world):
+    return [event[1] for event in world.did("plan") if event[1] != "foundation"]
+
+
+@pytest.mark.parametrize("accounts, line", [
+    (40, None),
+    (41, "1 more account is due and not planned here: it is planned after the merge."),
+    (43, "3 more accounts are due and not planned here: they are planned after the merge.")])
+def test_check_plans_at_most_40_accounts(aws, accounts, line):
+    ask_for(aws, accounts)
+    code, out, err = aws.run("check")
+    assert (code, err) == (0, "")
+    due_ids = [entry["id"] for entry in json.loads(aws.run("list")[1])]
+    assert len(due_ids) == accounts
+    assert planned(aws) == [f"{id_}/account" for id_ in due_ids[:40]]
+    if line:
+        assert line in out
+    else:
+        assert "not planned here" not in out
+
+
+def test_an_account_whose_place_is_new_does_not_count(aws):
+    ask_for(aws, 79)  # 40 in a place that there is, 39 in a new one
+    aws.places = {"workloads/nonprod": "id"}
+    code, out, _ = aws.run("check")
+    assert code == 0 and "not planned here" not in out
+    assert len(planned(aws)) == 40
+    assert out.count("its place `workloads/prod` does not exist") == 39

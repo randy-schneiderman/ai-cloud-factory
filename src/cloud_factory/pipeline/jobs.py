@@ -1,8 +1,12 @@
-"""The factory's jobs but the last, which is in report.py: check, list, foundation and boundary.
+"""The factory's jobs but the last, which is in report.py: check, list, foundation, boundary and
+handover.
 
 Only a saved plan is applied, the one that was checked. One that deletes something waits for a
 second approval. A boundary's handoff goes out only after both of its applies in the same run
 succeeded, since Terraform keeps the last good outputs after a failed one.
+
+A boundary's job has two steps, `boundary` and `handover`, because a GitHub app token lives one
+hour and applying may take longer. The workflow makes a fresh one between them.
 """
 import json
 from collections.abc import Callable
@@ -22,9 +26,15 @@ from .azure_role import WAIT, clear_leftover_role
 from .common import (Job, SignedIn, Unfinished, as_factory, begin, guarded, read_approvals,
                      read_requests, unforeseen)
 from .github import as_code, deliver
+from .records import is_plain
+from .report import read_result
 from .summary import plan_lines
 from .terraform import Plan, Terraform
 from .work import due, fingerprint
+
+MOST_PLANNED = 40  # accounts that one check plans. A new release of the factory makes all due
+# How `boundary` leaves its result, and what `handover` looks for.
+NOT_HANDED_OVER = "applied, but not handed over yet"
 
 
 # ---- check ----
@@ -66,20 +76,27 @@ def check(args) -> str:
 
     with as_factory(job) as factory:
         show("foundation", lambda: foundation, factory.terraform)
-        places = {}
+        places, planned, left_out = {}, 0, 0
         if wanted:
             outputs = output_values(factory.terraform.outputs(foundation), "foundation")
             # Before the very first apply there are none.
             places = place_ids(outputs, "foundation") if outputs else {}
         for boundary in wanted:
             root = f"{boundary.id}/account"
-            if boundary.place in places:
+            if boundary.place not in places:
+                parts.append([f"### {as_code(root)}", "", "Planned after the merge: its place "
+                              f"{as_code(boundary.place)} does not exist yet."])
+            elif planned < MOST_PLANNED:
+                planned += 1
                 show(root, lambda b=boundary: to_tf_json(
                     render_account(job.company, b, places, approved, job.today)),
                     factory.terraform)
             else:
-                parts.append([f"### {as_code(root)}", "", "Planned after the merge: its place "
-                              f"{as_code(boundary.place)} does not exist yet."])
+                left_out += 1
+    if left_out:
+        more = ("account is due and not planned here: it is" if left_out == 1
+                else "accounts are due and not planned here: they are")
+        parts.append([f"{left_out} more {more} planned after the merge."])
     parts.append(["What is inside the boundaries is planned after the merge, too."] if wanted
                  else ["No boundary needs a run."])
     text = "\n\n".join("\n".join(part) for part in parts) + "\n"
@@ -116,6 +133,7 @@ class _Stopped(Exception):
 class _At:
     """The root that a job is at, for its result."""
     root: str
+    waiting: bool = False  # applied, and left for `handover`
 
 
 def _applied(terraform: Terraform, root: str, text: str, approvals: dict | None,
@@ -128,6 +146,11 @@ def _applied(terraform: Terraform, root: str, text: str, approvals: dict | None,
         raise _Stopped(entry)
     before(plan)
     return output_values(terraform.apply(plan), root)
+
+
+def _write_result(file, root, status, approve, problems):
+    file.write_text(json.dumps({"root": root, "status": status, "approve": approve,
+                                "problems": problems}, indent=2) + "\n", encoding="utf-8")
 
 
 def _with_result(path, root, work) -> str:
@@ -144,8 +167,12 @@ def _with_result(path, root, work) -> str:
     except Exception as error:
         known = error if isinstance(error, SpecError) else unforeseen(error)
         status, problems = "failed", known.problems
-    file.write_text(json.dumps({"root": at.root, "status": status, "approve": approve,
-                                "problems": problems}, indent=2) + "\n", encoding="utf-8")
+    if at.waiting:
+        # Failed until `handover` is done, so that a job that dies here never looks good. It is no
+        # error, so that the next step runs.
+        _write_result(file, at.root, "failed", [], [NOT_HANDED_OVER])
+        return f"{at.root}: {NOT_HANDED_OVER}\n"
+    _write_result(file, at.root, status, approve, problems)
     if problems:
         raise SpecError([f"{at.root}: {problem}" for problem in problems])
     return f"{at.root}: {status}\n"
@@ -222,9 +249,6 @@ class _Boundary:
         self.unfinished = job.records.unfinished(boundary.id)
         self.last = job.records.attempt(boundary.id)
 
-    def publish(self, what):
-        common.OUTSIDE.publish(self.job.records, f"{self.boundary.id}: {what}")
-
     def apply(self, root, text, cloud_id):
         """Apply the boundary root, and give its outputs. On azure, first what an unfinished run
         left."""
@@ -240,7 +264,7 @@ class _Boundary:
         def before(plan):
             # Published first: a run that dies from here on is then known to be unfinished.
             self.job.records.write_attempt(self.boundary.id, text)
-            self.publish("attempt")
+            _publish(self.job, self.boundary.id, "attempt")
             if self.job.cloud == "azure":
                 self._clear_role(plan, cloud_id)
 
@@ -258,24 +282,9 @@ class _Boundary:
             common.OUTSIDE.wait(WAIT)
 
 
-def _hand_over(job, own, handoff_text, api):
-    """Deliver the handoff. The boundary itself is applied and recorded whatever comes of it, so
-    this gives problems and does not raise."""
-    try:
-        address = deliver(own.boundary, handoff_text, job.caller.factory_repo,
-                          job.caller.factory_tag, api)
-        if address is not None:  # "" when the team has it already
-            job.records.mark_delivered(own.boundary.id)
-            own.publish("delivered")
-    except SpecError as error:
-        return [f"applied, but its handoff is not delivered: {problem}"
-                for problem in error.problems]
-    return []
-
-
 @guarded
 def boundary(args) -> str:
-    """Apply one boundary's two roots, then publish and deliver its handoff."""
+    """Apply one boundary's two roots, and leave its handoff for `handover` to publish."""
     # What fails before the boundary is known writes none, and an older one must not stand for it.
     args.result.unlink(missing_ok=True)
     job = begin(args, applies=True)
@@ -287,7 +296,6 @@ def _build(job, target, at):
     (approved, documents), approvals = gather(
         lambda: foundation_parts(job.spec, job.company, job.clones),
         lambda: read_approvals(job))
-    api = common.OUTSIDE.api()  # without a token for it, nothing begins
     company, today = job.company, job.today
     with as_factory(job) as factory:
         terraform = factory.terraform
@@ -303,5 +311,57 @@ def _build(job, target, at):
     handoff = dump_yaml(build_handoff(company, target, account, outputs, approved, today))
     job.records.write_applied(target.id, fingerprint(company, target, approved, today), handoff,
                               job.at)
-    own.publish("applied")
-    return _hand_over(job, own, handoff, api)
+    at.waiting = True
+    return []
+
+
+# ---- the second step ----
+
+def _publish(job, id_, what):
+    common.OUTSIDE.publish(job.records, f"{id_}: {what}")
+
+
+@guarded
+def _deliver(job, target, handoff_text):
+    address = deliver(target, handoff_text, job.caller.factory_repo, job.caller.factory_tag,
+                      common.OUTSIDE.api())
+    if address is not None:  # "" when the team has it already
+        job.records.mark_delivered(target.id)
+        _publish(job, target.id, "delivered")
+
+
+def _hand_over(job, target):
+    """Publish what `boundary` recorded, then deliver the handoff. The boundary itself is applied
+    and recorded whatever comes of the delivery, so that gives problems and does not raise."""
+    if job.records.applied(target.id) is None or job.records.unfinished(target.id):
+        raise SpecError(["applied, but the checkout of factory-published holds no record of this "
+                         "apply; it must be the one that `boundary` wrote to"])
+    handoff = job.records.handoff(target.id)
+    try:
+        guarded(_publish)(job, target.id, "applied")
+    except SpecError as error:
+        raise SpecError([f"applied, but not published: {problem}"
+                         for problem in error.problems]) from error
+    try:
+        _deliver(job, target, handoff)
+    except SpecError as error:
+        return [f"applied, but its handoff is not delivered: {problem}"
+                for problem in error.problems]
+    return []
+
+
+@guarded
+def handover(args) -> str:
+    """Publish and deliver the handoff of the boundary that `boundary` has just applied."""
+    job = begin(args, applies=True)
+    target = _asked_for(job, args)
+    file, root = Path(args.result), f"{target.id}/boundary"
+    if not is_plain(file.parent, file.name):
+        return f"{target.id}: no result, so there is nothing to hand over\n"
+    result = read_result(file.parent, file.name)
+    if result["root"].partition("/")[0] != target.id:
+        raise SpecError([f"--result: is the result of {result['root']}, not of {target.id}"])
+    if (result["root"], result["status"], result["problems"]) != (root, "failed",
+                                                                 [NOT_HANDED_OVER]):
+        return f"{target.id}: nothing to hand over\n"
+    return _with_result(file, root, lambda at: _hand_over(job, target))
