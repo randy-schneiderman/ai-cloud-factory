@@ -1,7 +1,8 @@
 """Terraform as the pipelines run it: in an empty folder, with pinned providers.
 
 A plan, a state and Terraform's own messages can all quote secrets, so none of them is printed:
-the caller gets data, or an error that says which step failed.
+the caller gets data, or an error that says which step failed and gives Terraform's summary of
+why, with everything quoted masked.
 """
 import atexit
 import hashlib
@@ -29,7 +30,14 @@ _LOCK_FILE = ".terraform.lock.hcl"
 _PLAN_FILE = "plan.tfplan"
 _ERROR_FILE = "errors.txt"
 _LOCKED = re.compile(r'^provider "([^"]+)" \{\s*version\s*=\s*"([^"]+)"', re.MULTILINE)
-_ERROR = re.compile(r"^(?:│ )?Error: (.+)$", re.MULTILINE)
+_MOST_ERRORS = 10
+_COLOR = re.compile(r"\x1b\[[0-9;]*m")
+_DIAGNOSTIC = re.compile(r"^╷$(.*?)^╵", re.MULTILINE | re.DOTALL)
+_KEY = r'(?:\[(?:\d+|"(?:\\.|[^"\\])*")\])?'
+_ADDRESS = re.compile(rf"  with ((?:[\w-]+{_KEY}\.)+[\w-]+{_KEY}),$", re.MULTILINE)
+# A quote closes only where no word goes on, so that one inside a value does not end the mask.
+# One that never closes is masked to the end.
+_QUOTED = re.compile(r"""(["'`])(?:\\.|(?!\1(?!\w)).)*(\1|$)""")
 
 
 @dataclass(frozen=True)
@@ -45,6 +53,26 @@ def lock_text(cloud: str) -> str:
     """The providers, versions and checksums the factory allows on `cloud`."""
     return files("cloud_factory").joinpath("data", "locks", f"{cloud}.lock.hcl").read_text(
         encoding="utf-8")
+
+
+def _errors(text):
+    """Terraform's errors, each as `address: summary`, with nothing that may be a value.
+
+    Only the frame Terraform draws around a diagnostic tells its own words from a value that
+    reads like them, so it must write in colour: -no-color leaves the frame out.
+    """
+    found = []
+    for frame in _DIAGNOSTIC.findall(_COLOR.sub("", text)):
+        lines = "\n".join(line.removeprefix("│").removeprefix(" ") for line in frame.split("\n"))
+        summary, *rest = re.split(r"\n\s*\n", lines.strip("\n"))
+        if not summary.startswith("Error: "):
+            continue
+        # The summary paragraph only: what follows it quotes configuration and values.
+        summary = " ".join(line.strip() for line in summary.split("\n"))
+        summary = _QUOTED.sub("\\1…\\2", summary.removeprefix("Error: "))
+        address = _ADDRESS.match(rest[0]) if rest else None
+        found.append(f"{address[1]}: {summary}" if address else summary)
+    return found
 
 
 def _digest(path):
@@ -109,20 +137,19 @@ class Terraform:
 
     def _run(self, folder, *command):
         """Run one Terraform command in `folder` and give what it printed."""
-        words = 2 if command[0] == "state" else 1
-        step = f"terraform {' '.join(command[:words])}"
+        step = f"terraform {' '.join(command[:2 if command[0] == 'state' else 1])}"
         errors = folder / _ERROR_FILE
         try:
             with errors.open("wb") as stderr:
-                done = subprocess.run(
-                    [self._binary, *command[:words], "-no-color", *command[words:]],
-                    cwd=folder, env=self._env, stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE, stderr=stderr)
+                done = subprocess.run([self._binary, *command], cwd=folder, env=self._env,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                      stderr=stderr)
         except OSError as error:
             raise SpecError([f"{step}: cannot run it: {error.strerror}"]) from None
         if done.returncode != 0:
-            found = _ERROR.search(errors.read_text(encoding="utf-8", errors="replace"))
-            # A line that quotes something may be quoting a value.
-            shown = found and not set("\"'`") & set(found[1])
-            raise SpecError([f"{step}: {found[1] if shown else 'failed'}"])
+            found = _errors(errors.read_text(encoding="utf-8", errors="replace"))
+            shown = found[:_MOST_ERRORS] or ["failed, and said nothing that can be shown"]
+            if len(found) > _MOST_ERRORS:
+                shown.append(f"and {len(found) - _MOST_ERRORS} more errors")
+            raise SpecError([f"{step}: {line}" for line in shown])
         return done.stdout.decode("utf-8")

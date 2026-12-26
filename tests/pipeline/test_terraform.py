@@ -152,16 +152,76 @@ def test_a_failure_says_what_failed_and_shows_no_value(terraform, tmp_path, capf
     assert "s3cret-value" not in "".join(capfd.readouterr())
 
 
-@pytest.mark.parametrize("quoted", ['"s3cret-value"', "'s3cret-value'", "`s3cret-value`"])
-def test_a_first_line_that_quotes_something_is_not_shown(tmp_path, capfd, quoted):
-    wrapper = script(tmp_path, f"""
+def failing(tmp_path, *errors, noise=""):
+    """A stand-in that fails with `errors`, framed as Terraform frames what it reports."""
+    stderr = noise + "".join(
+        "\u2577\n" + "".join(f"\u2502 {line}\n" for line in error.split("\n")) + "\u2575\n"
+        for error in errors)
+    return script(tmp_path, f"""
 print("s3cret-value")
-print("\\nError: no thing called " + {quoted!r}, file=sys.stderr)
+sys.stderr.write({stderr!r})
 sys.exit(1)
 """)
+
+
+def problems(binary, text="{}"):
     with pytest.raises(SpecError) as raised:
-        Terraform(wrapper, "aws", {}).plan("{}")
-    assert str(raised.value) == "terraform init: failed"
+        Terraform(binary, "aws", {}).plan(text)
+    return raised.value.problems
+
+
+@pytest.mark.parametrize("summary, shown", [
+    ('no thing called "s3cret-value" here', 'no thing called "\u2026" here'),
+    ("no thing called 's3cret-value' here", "no thing called '\u2026' here"),
+    ("no thing called `s3cret-value` here", "no thing called `\u2026` here"),
+    ('not "a \\"s3cret-value\\"" here', 'not "\u2026" here'),
+    ("not 'it's-s3cret-value' here", "not '\u2026' here"),
+    ('no thing called "s3cret-value', 'no thing called "\u2026'),
+    ("no thing called 's3cret-value", "no thing called '\u2026"),
+    ("no thing called `s3cret-value", "no thing called `\u2026"),
+    ('("one") and \'s3cret-value\': AccessDenied', '("\u2026") and \'\u2026\': AccessDenied'),
+])
+def test_what_is_quoted_is_masked(tmp_path, capfd, summary, shown):
+    wrapper = failing(tmp_path, f"Error: {summary}")
+    assert problems(wrapper) == [f"terraform init: {shown}"]
+    assert "s3cret-value" not in "".join(capfd.readouterr())
+
+
+def test_a_wrapped_summary_is_whole_and_no_later_paragraph_is_shown(tmp_path):
+    wrapper = failing(tmp_path, "Error: problems, including\nproblems with the root.\n\n"
+                                "  on main.tf.json line 1:\n\ns3cret-value")
+    assert problems(wrapper) == ["terraform init: problems, including problems with the root."]
+
+
+def test_a_quote_that_wraps_is_masked_whole(tmp_path):
+    wrapper = failing(tmp_path, 'Error: no "s3cret\nvalue" here')
+    assert problems(wrapper) == ['terraform init: no "\u2026" here']
+
+
+def test_errors_past_the_tenth_are_counted(tmp_path):
+    wrapper = failing(tmp_path, *[f"Error: number {n}" for n in range(1, 13)])
+    assert problems(wrapper) == [f"terraform init: number {n}" for n in range(1, 11)] + [
+        "terraform init: and 2 more errors"]
+
+
+def test_only_what_terraform_frames_as_an_error_is_shown(tmp_path):
+    wrapper = failing(tmp_path, "Warning: s3cret-value", noise="Error: s3cret-value\n")
+    assert problems(wrapper) == ["terraform init: failed, and said nothing that can be shown"]
+
+
+def test_each_error_is_shown_with_its_address_and_no_value(terraform, tmp_path, capfd):
+    # The second line of what the command prints reads like an error of Terraform's own.
+    command = "printf 'first\\n\\nError: s3cret-value\\n'; exit 1"
+    text = root(tmp_path, {"terraform_data": {
+        "x": {"for_each": {"a-b": "s3cret-value"}, "input": "${each.value}",
+              "provisioner": {"local-exec": {"command": command}}},
+        "y": {"provisioner": {"local-exec": {"command": command}}}}})
+    plan = terraform.plan(text)
+    with pytest.raises(SpecError) as raised:
+        terraform.apply(plan)
+    assert sorted(raised.value.problems) == [
+        'terraform apply: terraform_data.x["a-b"]: local-exec provisioner error',
+        "terraform apply: terraform_data.y: local-exec provisioner error"]
     assert "s3cret-value" not in "".join(capfd.readouterr())
 
 
