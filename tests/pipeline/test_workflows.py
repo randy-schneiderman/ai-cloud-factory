@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from cloud_factory.cli import _parser
+from cloud_factory.pipeline import github
 from cloud_factory.pipeline.github import caller
 from conftest import CatalogRepo
 from git_server import git_server  # noqa: F401 (a fixture)
@@ -230,7 +231,7 @@ def test_a_token_reaches_only_the_steps_that_use_it():
         ("boundary", "reader"): tools | {"Apply the boundary"},
         ("boundary", "attempt"): {"Apply the boundary"},
         ("boundary", "delivery"): {"Publish and deliver the handoff"},
-        ("report", "reader"): tools, ("report", "report"): {"Report"},
+        ("report", "reader"): {"Check out the factory"}, ("report", "report"): {"Report"},
         ("app", "reader"): tools | {"Check, plan and deploy the app", "Check out the company repo",
                                     "Check out what the factory published"}}
     assert [one["name"] for name, job, _ in jobs() for one in steps(name, job)
@@ -317,10 +318,28 @@ COMMON = ("Read who called from GitHub's token", "Make the reader's token",
 
 
 def test_every_job_starts_the_same_way():
-    starts = [[step(name, job, title) for title in COMMON] for name, job, _ in jobs()]
+    """But `report`, which reads no catalog and runs no Terraform."""
+    starts = [[step(name, job, title) for title in COMMON] for name, job, _ in jobs()
+              if job != "report"]
     assert all(start == starts[0] for start in starts)
-    apply = [unguarded("factory-apply", job)[:7] for job in load("factory-apply")["jobs"]]
+    assert [step("factory-apply", "report", title) for title in COMMON[:3]] == starts[0][:3]
+    apply = [unguarded("factory-apply", job)[:7] for job in load("factory-apply")["jobs"]
+             if job != "report"]
     assert all(start == apply[0] for start in apply)
+    assert unguarded("factory-apply", "report")[:5] == apply[0][:5]
+
+
+def test_the_report_needs_nothing_but_the_python_packages():
+    """It must say what went wrong, so nothing that could go wrong before it is fetched."""
+    found = steps("factory-apply", "report")
+    assert [one["name"] for one in found] == [
+        *COMMON[:2], "Check out the factory", "Check out the company repo",
+        "Check out what the factory published", "Install Python packages", "Fetch the results",
+        "Make the writer's token for the report", "Report"]
+    install = step("factory-apply", "report", "Install Python packages")["run"]
+    assert "terraform" not in install.lower() and "curl" not in install
+    assert step("factory-apply", "list", COMMON[3])["run"].startswith(install)
+    assert "catalogs" not in str(found[-1])
 
 
 def test_the_writer_key_is_looked_for_before_anything_else():
@@ -667,7 +686,7 @@ def test_each_step_starts_its_command(shell, monkeypatch, run):
     assert shell.noted()["argv"][3:5] == ["pipeline", command]
     assert (args.cloud, str(args.company_folder), str(args.published)) == (
         "aws", "company", "published")
-    assert args.catalog == {"public": Path("catalogs/public")}
+    assert args.catalog == ({} if command == "report" else {"public": Path("catalogs/public")})
     if command == "check":
         assert str(args.base) == "base"
     for name, value in more.items():
@@ -781,7 +800,7 @@ def test_a_token_for_git_is_in_the_environment_only_and_masked(shell, run):
     assert done.returncode == 0, done.stderr
     env = shell.noted()["env"]
     sent = {value.removeprefix("AUTHORIZATION: basic ") for name, value in env.items()
-            if name.startswith("GIT_CONFIG_VALUE_") and value}
+            if name.startswith(("GIT_CONFIG_VALUE_", "PUBLISH_GIT_HEADER")) and value}
     assert sent and sent <= {basic(READER), basic(WRITER)}
     masked = [line for line in done.stdout.splitlines() if line.startswith("::add-mask::")]
     assert {line.removeprefix("::add-mask::") for line in masked} == sent
@@ -799,10 +818,14 @@ def git_config(env):
 
 
 @pytest.mark.parametrize("run", GIT_RUNS)
-def test_git_picks_the_token_by_the_address(shell, run):
+def test_git_picks_the_token_by_the_address(shell, monkeypatch, run):
     shell.python()
     start(shell, run)
-    env = git_config(shell.noted()["env"])
+    noted = shell.noted()["env"]
+    # What the pipeline's own git gets, which publishes.
+    monkeypatch.setattr(os, "environ", noted)
+    env = git_config(github._git_environment())
+    monkeypatch.undo()
 
     def picked(url):
         return subprocess.run(["git", "config", "--get-urlmatch", "http.extraheader", url],
@@ -825,14 +848,26 @@ def test_git_sends_one_token_and_the_right_one(shell, git_server, tmp_path):  # 
     at what is sent."""
     repo = CatalogRepo(tmp_path / "source")
     repo.release("aws/modules/bucket", "1.0.0")
+    subprocess.run(["git", "-C", repo.path, "branch", "factory-published"], check=True)
     for name in ("catalog.git", "cloud-factory-company"):
         git_server.serve(f"acme/{name}", repo.path)
     company = f"{git_server.url}acme/cloud-factory-company"
     catalog = f"{git_server.url}acme/catalog.git"
+    # The checkout that the job's checkout step made, with no credentials in it.
+    published = shell.work / "published"
+    subprocess.run(["git", "clone", "-q", "--branch", "factory-published",
+                    str(git_server.root / "acme/cloud-factory-company"), published], check=True)
+    subprocess.run(["git", "-C", published, "remote", "set-url", "origin", company], check=True)
+    record = published / "aws" / "attempts" / "acme-orders-dev.tf.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("{}", encoding="utf-8")
+    # The catalog as Terraform fetches it, and the record as the job publishes it.
     shell.python(more=f"""
 subprocess.run(["git", "clone", "-q", {catalog!r}, "module"], check=True)
-subprocess.run(["git", "clone", "-q", {company!r}, "pub"], check=True)
-subprocess.run(["git", "-C", "pub", "push", "-q", "origin", "HEAD:refs/heads/new"], check=True)
+sys.path.insert(0, {str(ROOT / "src")!r})
+from cloud_factory.pipeline.github import publish
+from cloud_factory.pipeline.records import Records
+publish(Records("published", "aws"), "a record")
 """)
     run = ("boundary", "Apply the boundary")
     text = step("factory-apply", *run)["run"]
@@ -842,4 +877,31 @@ subprocess.run(["git", "-C", "pub", "push", "-q", "origin", "HEAD:refs/heads/new
     assert set(map(tuple, git_server.credentials("acme/catalog.git"))) == {
         (f"basic {basic(READER)}",)}
     sent = git_server.credentials("acme/cloud-factory-company")
-    assert len(sent) >= 4 and set(map(tuple, sent)) == {(f"basic {basic(WRITER)}",)}
+    assert len(sent) >= 2 and set(map(tuple, sent)) == {(f"basic {basic(WRITER)}",)}
+
+
+def test_terraform_never_gets_the_writers_token(shell, tmp_path):
+    """Terraform runs the catalog's code, during `boundary` too."""
+    seen = tmp_path / "terraform-env.json"
+    shell.program(shell.bin / "terraform", f"""\
+import json, os, sys
+json.dump(dict(os.environ), open({str(seen)!r}, "w"))
+if sys.argv[1] == "output":
+    print("{{}}")
+""")
+    # As the job does it: sign in, and start Terraform with that.
+    shell.python(more=f"""
+sys.path.insert(0, {str(ROOT / "src")!r})
+from pathlib import Path
+from cloud_factory.pipeline.signin import signed_in
+from cloud_factory.pipeline.terraform import Terraform
+identity = {{"cloud": "aws", "auth": "oidc", "deploy_as": "role"}}
+with signed_in(identity, Path("."), lambda audience: "token") as env:
+    Terraform({str(shell.bin / "terraform")!r}, "aws", env).outputs("{{}}")
+""")
+    done = start(shell, ("boundary", "Apply the boundary"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    env = json.loads(seen.read_text(encoding="utf-8"))
+    assert not [name for name, value in env.items() if WRITER in value or basic(WRITER) in value]
+    assert [value for name, value in env.items() if name.startswith("GIT_CONFIG_VALUE_")] == [
+        f"AUTHORIZATION: basic {basic(READER)}"]

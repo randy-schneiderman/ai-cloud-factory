@@ -285,7 +285,7 @@ def _pipeline_commands(commands):
     group = commands.add_parser("pipeline", help=summary, description=summary)
     group = group.add_subparsers(required=True, metavar="command")
 
-    def command(name, run, summary):
+    def command(name, run, summary, catalogs=True):
         added = group.add_parser(name, help=summary, description=summary)
         added.set_defaults(run=run, today=None)
         added.add_argument("--company-folder", required=True, type=Path, metavar="PATH",
@@ -293,6 +293,9 @@ def _pipeline_commands(commands):
         added.add_argument("--published", required=True, type=Path, metavar="PATH",
                            help="a checkout of its branch factory-published")
         added.add_argument("--cloud", required=True, choices=CLOUDS)
+        if not catalogs:
+            added.set_defaults(catalog={})
+            return added
         clones = added.add_mutually_exclusive_group(required=True)
         _catalog_option(clones, required=False)
         clones.add_argument("--catalogs", action=_Clones, dest="catalog", metavar="FOLDER",
@@ -325,7 +328,8 @@ def _pipeline_commands(commands):
                            help="as `pipeline list` gives it, such as aws/requests/orders.yaml")
         added.add_argument("--env", required=True, help="the request's environment")
         result_option(added)
-    added = command("report", report, "propose approvals, open issues and sum up the run")
+    added = command("report", report, "propose approvals, open issues and sum up the run",
+                    catalogs=False)
     added.add_argument("--results", required=True, type=Path, metavar="FOLDER",
                        help="the result.json of every job, each in a folder of its own")
     added.add_argument("--listed", required=True, type=Path, metavar="FILE",

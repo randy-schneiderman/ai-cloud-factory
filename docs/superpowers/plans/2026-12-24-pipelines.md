@@ -117,12 +117,6 @@ tests/pipeline/test_<module>.py   tests/pipeline/test_workflows.py   tests/pipel
 
 Tasks 2 to 7 do not depend on each other. 8 needs 2 to 7, 9 needs 2, 3, 6 and 7, 10 needs 8 and 9.
 
-| Security-sensitive: Opus builds | Sonnet builds |
-|---|---|
-| 1, 3, 5, 6, 7, 8, 9, 10 | 2, 4, 11, 12 |
-
-Opus does every first review. Sonnet does all rework.
-
 ---
 
 ### Task 1: The sign-in subject also names GitHub's own runners

@@ -89,6 +89,19 @@ The company repo is `<factory mirror>-company`, in the same organization:
 | `main` | `.github/workflows/factory.yml`, `<cloud>/company.yaml`, `<cloud>/requests/*.yaml`, `<cloud>/approvals.yaml` |
 | `factory-published` | published handoffs, `<cloud>/handoffs/<boundary id>.yaml`, and the records `<cloud>/applied/` and `<cloud>/attempts/`. Only the factory's writer app may push to it |
 
+What the jobs do when something goes wrong:
+
+- Before a boundary's `account` root changes something that was built from other specs, the
+  boundary's record is marked, so that it stays due until both roots were applied, also when the
+  change is taken back.
+- A handoff that cannot be delivered fails that boundary's job. The boundary stays applied and due.
+- A boundary that no request asks for any more is named by the check and by an issue. Nothing is
+  removed, and the factory no longer runs it.
+- A company spec that cannot be used gives one issue, **The factory cannot run for `<cloud>`**.
+  [When the factory cannot run](pipelines.md#when-the-factory-cannot-run) says when there is only a
+  red run.
+- Terraform, and so the catalog's code, gets the reader app's token for git and not the writer's.
+
 Limits:
 
 - One run takes at most 250 boundaries.

@@ -14,8 +14,9 @@ from ..company import guardrails_for
 from ..errors import SpecError
 from . import common
 from .approvals import approval_file
-from .common import Job, Unfinished, begin, guarded, read_approvals, request_docs
-from .github import as_code, open_issue, open_pull_request
+from .common import (MAIN, MAY_APPLY, Job, Unfinished, begin, guarded, read_approvals,
+                     request_docs)
+from .github import as_code, caller, company_repo, open_issue, open_pull_request
 from .records import is_plain
 from .summary import removal_lines
 
@@ -253,6 +254,29 @@ def _is_back_on(job, id_, last):
     return applied is not None and applied["at"][:10] > last
 
 
+def left_behind(job: Job, asked_for: set[str]) -> list[str]:
+    """The boundaries that have a record and that no request asks for any more."""
+    return [id_ for id_ in job.records.boundary_ids() if id_ not in asked_for]
+
+
+def _no_request(cloud, id_):
+    return f"No request for boundary {id_} any more", f"""\
+The factory built the boundary {as_code(id_)} on {cloud}, or tried to, and no request in \
+`{cloud}/requests/` asks for it now.
+
+### What happens
+
+Nothing was removed in the cloud. The factory no longer runs it: nothing there is changed or put \
+back after drift, and an exception that ends stays in force there.
+
+### What to do
+
+Put the request back as it was. A renamed request, app or environment, or another \
+`naming.boundary`, makes a new boundary and leaves this one. Retiring a boundary is not built \
+yet. Close this issue once a run lists the boundary again.
+"""
+
+
 class _Ended:
     """How each boundary's part of this run ended."""
 
@@ -283,6 +307,11 @@ def _issues(job: Job, ended: _Ended) -> tuple[dict[str, str], list[str]]:
     except SpecError as error:
         # The end of an exception may be the very reason, so go on without the requests.
         docs, known, problems = {}, None, list(error.problems)
+    if known is not None:  # otherwise nobody can say what is asked for
+        try:
+            found.update(_no_request(job.cloud, id_) for id_ in left_behind(job, known))
+        except SpecError as error:
+            problems += error.problems
     for index, exception in enumerate(job.company["exceptions"]):
         last = date.fromisoformat(exception["expires"])
         for id_ in exception["boundaries"]:
@@ -308,6 +337,29 @@ def _issues(job: Job, ended: _Ended) -> tuple[dict[str, str], list[str]]:
 
 # ---- the job ----
 
+def _say_it_cannot_run(args):
+    """Open the issue for a spec that stops every job. Only for a run that may apply, as `begin`
+    could not say so. The text quotes nothing of the spec."""
+    who = caller(common.OUTSIDE.token)
+    if who.repository != company_repo(who) or who.event not in MAY_APPLY or who.ref != MAIN:
+        return
+    open_issue(who.repository, f"The factory cannot run for {args.cloud}", f"""\
+The factory cannot use `{args.cloud}/company.yaml`: it cannot be read, is not valid, or is for \
+another release than the workflow calls.
+
+### What happens
+
+Nothing runs for any boundary on {args.cloud}. No change is applied, drift is not put back, and \
+an exception that has ended stays in force.
+
+### What to do
+
+The log of the `report` job in the last run of the workflow says what is wrong. Correct it in a \
+pull request. Close this issue once a run has succeeded.
+""", common.OUTSIDE.api())
+
+
+
 def _status_lines(ended):
     lines = [f"- {as_code(result['root'])}: {result['status']}"
              for _, result in sorted(ended.results.items())]
@@ -317,7 +369,15 @@ def _status_lines(ended):
 @guarded
 def report(args) -> str:
     """Propose the approvals, open the issues and sum up the run. Fails if anything failed."""
-    job = begin(args, applies=True)
+    try:
+        job = guarded(begin)(args, applies=True)
+    except SpecError as error:
+        problems = list(error.problems)
+        try:
+            guarded(_say_it_cannot_run)(args)
+        except SpecError as also:
+            problems += also.problems
+        raise SpecError(problems) from error
     results, problems = _results(args.results)
     listed = None
     try:

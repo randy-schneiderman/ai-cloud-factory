@@ -28,7 +28,8 @@ from .signin import Environment, Token, github_token, signed_in
 from .terraform import Terraform
 
 MAIN = "refs/heads/main"  # the company repo's default branch, by contract
-_MAY_APPLY = ("push", "schedule", "workflow_dispatch")
+MAY_APPLY = ("push", "schedule", "workflow_dispatch")
+NEWEST = "merge the factory's newest pull request, and ask the platform team if there is none"
 # The variables that name the factory's own identity, and the field each one fills.
 _IDENTITY = {
     "aws": {"FACTORY_DEPLOY_AS": "deploy_as"},
@@ -114,12 +115,35 @@ def _caller_problems(who, company, cloud, applies):
     if who.repository != company_repo(who):
         problems.append(f"this repository is {who.repository}; the factory runs only for "
                         f"{company_repo(who)}")
-    if applies and who.event not in _MAY_APPLY:
+    if applies and who.event not in MAY_APPLY:
         problems.append(f"the event {who.event} may not apply anything; only "
-                        f"{', '.join(_MAY_APPLY)} may")
+                        f"{', '.join(MAY_APPLY)} may")
     if applies and who.ref != MAIN:
         problems.append(f"the ref {who.ref} may not apply anything; only {MAIN} may")
     return problems
+
+
+def other_release(called: str, but: str) -> str:
+    """What a team reads when its workflow is of another release than it has to be."""
+    return f"this workflow calls the factory's release {called}, but {but}; {NEWEST}"
+
+
+def company_for_run(path: Path) -> dict:
+    """`company_at`, but a team whose workflow is of another release than the company is told what
+    to do about it. The platform team is told the releases, as ever."""
+    try:
+        return company_at(path)
+    except SpecError:
+        doc = load_yaml(path)
+        version = doc.get("factory_version") if isinstance(doc, dict) else None
+        try:
+            who = caller(OUTSIDE.token)
+        except SpecError:  # not in a job
+            who = None
+        if (who is None or who.repository == company_repo(who) or not isinstance(version, str)
+                or who.factory_tag == f"v{version}"):
+            raise
+        raise SpecError([other_release(who.factory_tag, "the company uses another")]) from None
 
 
 def begin(args, *, applies: bool = False) -> Job:

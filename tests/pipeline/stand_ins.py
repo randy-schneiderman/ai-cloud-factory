@@ -227,13 +227,15 @@ class World:
     def records(self):
         return Records(self.published, self.cloud)
 
-    def run(self, command, *more):
-        """(exit code, stdout, stderr) of one pipeline command."""
+    def run(self, command, *more, catalog=None):
+        """(exit code, stdout, stderr) of one pipeline command. `report` takes no catalog."""
         if command == "check":
             more = ("--base", self.base, *more)
         code = main(["pipeline", command, "--company-folder", str(self.company), "--published",
-                     str(self.published), "--cloud", self.cloud, "--catalog",
-                     f"public={self.catalog}", *map(str, more)])
+                     str(self.published), "--cloud", self.cloud,
+                     *(["--catalog", f"public={self.catalog}"]
+                       if (command != "report" if catalog is None else catalog) else []),
+                     *map(str, more)])
         out, err = self.capsys.readouterr()
         assert "Traceback" not in err and SECRET not in out + err
         return code, out, err
