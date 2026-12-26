@@ -502,8 +502,8 @@ jobs:
     with:
       cloud: ${{ matrix.cloud }}
     secrets:
-      reader_app_id: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
-      reader_key: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
+      CLOUD_FACTORY_READER_APP_ID: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
+      CLOUD_FACTORY_READER_KEY: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
 
   apply:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -515,8 +515,8 @@ jobs:
     with:
       cloud: ${{ matrix.cloud }}
     secrets:
-      reader_app_id: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
-      reader_key: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
+      CLOUD_FACTORY_READER_APP_ID: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
+      CLOUD_FACTORY_READER_KEY: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
 ```
 
 The apply jobs also need the writer's ID and key. A job of a called workflow takes them from its
@@ -572,6 +572,8 @@ later pull request that adds or changes a catalog source.
 
 4. In a pull request, add the request as `aws/requests/orders.yaml`
    ([format](../README.md#2-check-the-requests)). Read the plan in the check's summary, then merge.
+   The new account says **Planned as new**: the factory has no record of the boundary yet, so the
+   check plans it without its state.
 
    **Check:** the run's summary shows `acme-orders-dev/boundary: applied`.
    `gh api "repos/$ORG/$COMPANY/contents/aws/handoffs?ref=factory-published" --jq '.[].name'`
@@ -636,7 +638,8 @@ A release changes the subject, since it names the factory's tag. Do the steps in
    on gcp another `|| assertion.sub == '...'` in the condition. The pull request of the next step
    already runs the new `factory-check`.
 3. In one pull request, change the tag in `factory.yml` (both `uses` lines) and `factory_version`
-   in every `<cloud>/company.yaml`, and any item versions the spec pins. Merge it.
+   in every `<cloud>/company.yaml`, and any item versions the spec pins. Its check plans as usual,
+   unless it also adds or changes a catalog source. Merge it.
 4. Remove the old subject.
 
 What it does to boundaries: every boundary is due again, at most 250 in one run.
@@ -664,7 +667,7 @@ A boundary that failed stays due: the next merge or nightly run takes it again. 
 
 | You see | Do |
 |---|---|
-| the writer app's key does not reach this workflow | Check the two secrets in `factory-apply-<cloud>`. If they are there, the called job did not get them. Add two repository secrets to the company repo named `reader_app_id` and `reader_key`, with the reader's values, and replace the `secrets:` block of the `apply` job by `secrets: inherit`. Inherit passes by name, so it needs those names. It hands your factory mirror all secrets the company repo can see. That is acceptable because you control the mirror and its tags, and the writer's key stays in the environment |
+| the writer app's key does not reach this workflow | Check the two secrets in `factory-apply-<cloud>`. If they are there, the called job did not get them. Replace the `secrets:` block of the `apply` job by `secrets: inherit`. It hands your factory mirror all secrets the company repo can see. That is acceptable because you control the mirror and its tags, and the writer's key stays in the environment |
 | sign-in fails | Compare the subject with the identity's trust: letter case, IDs, tag, environment. See [the subjects](#the-subjects) |
 | `applied, but not handed over` or `handoff is not delivered` | Usually the writer app is not installed on the team repo, or lacks a permission. The next run tries again |
 | a boundary `stopped` | [Approve or refuse](#approving-a-removal) |
@@ -744,10 +747,9 @@ Then:
 - the permissions of the two apps, and that the app ID or client ID is taken for `WRITER_APP_ID`
 - every command in this guide, the rulesets and environment settings included
 - the rights of the two cloud identities, above all of the planning one
-- **A planning identity on azure and gcp may not be able to plan a new boundary.** Terraform writes
-  an empty state when it first reads a state that does not exist, and a read-only identity may not.
-  The check would then say the account could not be planned. This comes from reading Terraform, not
-  from a run. Do not give the planning identity write access; the plan after the merge still guards
-  the change.
+- **On azure and gcp, a check before the first `foundation` apply that succeeds may fail.**
+  Terraform writes an empty state when it first reads a state that does not exist, and the planning
+  identity may not write. This comes from reading Terraform, not from a run. The merge solves it.
+  Do not give the planning identity write access.
 - that the token of an app lasts long enough for an azure boundary, and the one-hour limit on aws
 - all of the catalog's own checks, listed in its READMEs

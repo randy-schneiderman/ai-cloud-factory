@@ -66,5 +66,5 @@ jobs:
       cloud: ${{ matrix.cloud }}
       env: ${{ matrix.env }}
     secrets:
-      reader_app_id: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
-      reader_key: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
+      CLOUD_FACTORY_READER_APP_ID: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
+      CLOUD_FACTORY_READER_KEY: ${{ secrets.CLOUD_FACTORY_READER_KEY }}

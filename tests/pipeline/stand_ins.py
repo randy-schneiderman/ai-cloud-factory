@@ -56,6 +56,7 @@ class Terraform:
 
     def plan(self, text, *, lock=True):
         root = root_of(text)
+        self.world.plans.append((root, json.loads(text)))
         self._happens("plan", root, lock)
         world = self.world
         changes = world.changes.get(root, [])
@@ -94,6 +95,7 @@ class World:
         self.published.mkdir()
         self.events, self.applied, self.terraforms, self.snapshots = [], [], [], []
         self.broken, self.changes, self.prior, self.states = {}, {}, {}, {}
+        self.plans = []  # every root that was planned
         self.roles, self.places = [], None
         self.team = GitHub()
         self.home = GitHub("acme/cloud-factory-company", 99, 1234567)
@@ -288,6 +290,7 @@ class World:
         """What a later run finds: the records, and nothing of the one before."""
         self.events.clear()
         self.applied.clear()
+        self.plans.clear()
         self.snapshots.clear()
         shutil.rmtree(self.tmp / "results", ignore_errors=True)
 

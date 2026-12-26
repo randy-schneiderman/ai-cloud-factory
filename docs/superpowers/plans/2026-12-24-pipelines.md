@@ -498,7 +498,7 @@ def test_a_stale_handoff_is_refused(): ...
 
 **Interfaces:**
 - Consumes: the commands of Tasks 8 and 9
-- Produces: three workflows with `on: workflow_call`. Inputs: `cloud`, and for the app `env`. Secrets: `reader_app_id`, `reader_key`; `factory-apply` reads `WRITER_APP_ID` and `WRITER_KEY` from its environment.
+- Produces: three workflows with `on: workflow_call`. Inputs: `cloud`, and for the app `env`. Secrets: `CLOUD_FACTORY_READER_APP_ID`, `CLOUD_FACTORY_READER_KEY`; `factory-apply` reads `WRITER_APP_ID` and `WRITER_KEY` from its environment.
 
 Every job starts the same way: read the token's claims in a short shell step, make a reader token for the factory's owner, check out the factory at `factory_commit`, install the locked Python packages with `--require-hashes`, install Terraform and check its SHA-256. Git gets the reader token as an `http.extraheader` for `https://github.com/`, so that Terraform can fetch modules.
 

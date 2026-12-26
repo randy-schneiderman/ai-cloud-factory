@@ -27,6 +27,8 @@ ACTIONS = {
     "actions/download-artifact": ("9000827ccba6bdab643e8b6fd33ac0654aef8333", "v8.0.2")}
 READER, WRITER = "ghs_reader0token", "ghs_writer0token"
 GITHUB = "https://github.com/"
+# The names of the organization's secrets, so that `secrets: inherit` passes them too.
+READER_SECRETS = ("CLOUD_FACTORY_READER_APP_ID", "CLOUD_FACTORY_READER_KEY")
 # The first step of the jobs that come before `boundary`, and all that it is told of the writer key.
 GUARD = "Check that the writer key reaches this workflow"
 GUARDED = (("factory-apply", "list"), ("factory-apply", "foundation"))
@@ -189,8 +191,7 @@ def test_every_token_is_as_narrow_as_it_can_be():
         for one in steps(name, job_name, "create-github-app-token"):
             found.setdefault((name, job_name), []).append(one["id"])
             who, repositories, permissions = TOKENS[one["id"]]
-            keys = ("reader_app_id", "reader_key") if who == "reader" else (
-                "WRITER_APP_ID", "WRITER_KEY")
+            keys = READER_SECRETS if who == "reader" else ("WRITER_APP_ID", "WRITER_KEY")
             wanted = {"client-id": f"${{{{ secrets.{keys[0]} }}}}",
                       "private-key": f"${{{{ secrets.{keys[1]} }}}}",
                       "owner": "${{ steps.claims.outputs.owner }}",
@@ -254,8 +255,8 @@ def test_the_caller_can_set_only_these():
     for name in NAMES:
         secrets = load(name)["on"]["workflow_call"]["secrets"]
         own = {"WRITER_APP_ID", "WRITER_KEY"} if name == "factory-apply" else set()
-        assert {key for key, value in secrets.items() if value["required"]} == {
-            "reader_app_id", "reader_key"}
+        assert {key for key, value in secrets.items() if value["required"]} == set(
+            READER_SECRETS)
         assert {key for key, value in secrets.items() if not value["required"]} == own
 
 
@@ -266,6 +267,19 @@ def test_the_team_file_calls_this_workflow_as_it_is():
     called = load("app-deploy")["on"]["workflow_call"]
     assert set(job["with"]) == set(called["inputs"]) == {"cloud", "env"}
     assert set(job["secrets"]) == set(called["secrets"])
+
+
+@pytest.mark.parametrize("path", [
+    *[f".github/workflows/{name}.yml" for name in NAMES],
+    "src/cloud_factory/data/team/cloud-deploy.yml", "docs/pipelines.md"])
+def test_the_readers_secrets_have_one_name_everywhere(path):
+    text = (ROOT / path).read_text(encoding="utf-8")
+    assert "reader_app_id" not in text and "reader_key" not in text
+    for name in READER_SECRETS:
+        assert name in text
+    # What a caller passes, and what a called workflow reads, go by the same name.
+    for given, read in re.findall(r"^ *(\w+): \$\{\{ secrets\.(CLOUD\w+) \}\}", text, re.MULTILINE):
+        assert given == read
 
 
 def test_every_checkout(workflow):

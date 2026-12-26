@@ -16,10 +16,10 @@ on:
         type: string
         required: true
     secrets:
-      reader_app_id:
+      CLOUD_FACTORY_READER_APP_ID:
         description: The ID of the factory's reader app
         required: true
-      reader_key:
+      CLOUD_FACTORY_READER_KEY:
         description: Its private key
         required: true
       WRITER_APP_ID:
@@ -111,8 +111,8 @@ jobs:
         # For every repository that the app is installed on: the catalogs' names are not known yet.
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.reader_app_id }}
-          private-key: ${{ secrets.reader_key }}
+          client-id: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
+          private-key: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
           owner: ${{ steps.claims.outputs.owner }}
           permission-contents: read
       - name: Check out the factory
@@ -270,8 +270,8 @@ jobs:
         # For every repository that the app is installed on: the catalogs' names are not known yet.
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.reader_app_id }}
-          private-key: ${{ secrets.reader_key }}
+          client-id: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
+          private-key: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
           owner: ${{ steps.claims.outputs.owner }}
           permission-contents: read
       - name: Check out the factory
@@ -439,8 +439,8 @@ jobs:
         # For every repository that the app is installed on: the catalogs' names are not known yet.
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.reader_app_id }}
-          private-key: ${{ secrets.reader_key }}
+          client-id: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
+          private-key: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
           owner: ${{ steps.claims.outputs.owner }}
           permission-contents: read
       - name: Check out the factory
@@ -663,8 +663,8 @@ jobs:
         # For every repository that the app is installed on: the catalogs' names are not known yet.
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.reader_app_id }}
-          private-key: ${{ secrets.reader_key }}
+          client-id: ${{ secrets.CLOUD_FACTORY_READER_APP_ID }}
+          private-key: ${{ secrets.CLOUD_FACTORY_READER_KEY }}
           owner: ${{ steps.claims.outputs.owner }}
           permission-contents: read
       - name: Check out the factory

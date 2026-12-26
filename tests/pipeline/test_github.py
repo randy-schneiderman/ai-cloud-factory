@@ -891,5 +891,5 @@ def test_the_workflow_asks_for_no_more_than_it_needs(workflow):
     assert deploy["needs"] == "list" and deploy["strategy"]["fail-fast"] == "false"
     assert set(deploy["with"]) == {"cloud", "env"}
     assert deploy["secrets"] == {
-        "reader_app_id": "${{ secrets.CLOUD_FACTORY_READER_APP_ID }}",
-        "reader_key": "${{ secrets.CLOUD_FACTORY_READER_KEY }}"}
+        "CLOUD_FACTORY_READER_APP_ID": "${{ secrets.CLOUD_FACTORY_READER_APP_ID }}",
+        "CLOUD_FACTORY_READER_KEY": "${{ secrets.CLOUD_FACTORY_READER_KEY }}"}
